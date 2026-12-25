@@ -1,0 +1,37 @@
+{
+  "version": "3.0.0",
+  "format": "webp",
+  "offlineOnly": true,
+  "assets": [
+    {
+      "id": "nf_hero_strategist",
+      "drawableRes": "nf_hero_strategist",
+      "file": "res/drawable-nodpi/nf_hero_strategist.webp",
+      "width": 512,
+      "height": 512,
+      "sizeBytes": 28630,
+      "description": "Original Nightfall Strategist portrait",
+      "origin": "Original generated artwork for Nightfall Chess 3.0"
+    },
+    {
+      "id": "nf_crest_ultimate",
+      "drawableRes": "nf_crest_ultimate",
+      "file": "res/drawable-nodpi/nf_crest_ultimate.webp",
+      "width": 512,
+      "height": 512,
+      "sizeBytes": 18310,
+      "description": "Nightfall Ultimate Edition crest badge",
+      "origin": "Original generated artwork for Nightfall Chess 3.0"
+    },
+    {
+      "id": "nf_emblem_badge",
+      "drawableRes": "nf_emblem_badge",
+      "file": "res/drawable-nodpi/nf_emblem_badge.webp",
+      "width": 512,
+      "height": 512,
+      "sizeBytes": 14860,
+      "description": "Nightfall geometric knight emblem",
+      "origin": "Original generated artwork for Nightfall Chess 3.0"
+    }
+  ]
+}

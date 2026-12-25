@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NightfallChess" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nf_obsidian</item>
+        <item name="android:statusBarColor">@color/nf_obsidian</item>
+        <item name="android:navigationBarColor">@color/nf_charcoal</item>
+    </style>
+</resources>

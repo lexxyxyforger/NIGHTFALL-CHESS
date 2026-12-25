@@ -1,0 +1,25 @@
+NIGHTFALL CHESS
+Copyright (C) 2026 Nightfall Chess Contributors
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program incorporates or builds upon the following third-party components and open-licensed assets:
+- SonderChess (https://github.com/Verisonder/SonderChess), GPL-3.0, research reference and chess core inspiration.
+- Stockfish 17.1 (https://stockfishchess.org), GPL-3.0, official Android arm64-v8a engine binary.
+- Chess piece sets via lichess-org/lila:
+  * RhosGFX / Warm / Neo (CC0 1.0)
+  * Classic by Colin M.L. Burnett (GPL-2.0+)
+  * Merida by Armando Hernandez Marroquin (GPL-2.0+)
+  * Chessnut by Alexis Luengas (Apache 2.0)
+  * Mono by Maxime Chupin (GPL-3.0+)
+  * Spatial by Maurizio Monge (MIT)
+- Opening book data from lichess-org/chess-openings (CC0 1.0, licenses/CC0-chess-openings.txt).
+- Tactical puzzles (app/src/main/assets/puzzles.dat) from Lichess Puzzle Database (CC0 1.0).
+- Montserrat and Roboto fonts (SIL Open Font License 1.1, licenses/).
+- Synthesized chess board sound effects (GPL-3.0).
+
+All gameplay, ratings, ranks, seasons, tournaments, challenges, and statistics are computed
+locally on the user's device. The application requests no network permissions and does not
+upload or synchronize any user data.
