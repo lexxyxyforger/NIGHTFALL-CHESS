@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NIGHTFALL CHESS Original Minimal Geometric Piece (GPL-3.0) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="72dp"
+    android:height="72dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <path android:fillColor="#1E293B" android:pathData="M15,24l7,-9l8,11l6,-14l6,14l8,-11l7,9l-6,28h-30zM16,55h40v9h-40z" />
+    <path android:fillColor="#F8FAFC" android:pathData="M17,25l5,-7l8,9l6,-12l6,12l8,-9l5,7l-5,26h-28zM17,56h38v7h-38z" />
+    <path android:fillColor="#94A3B8" android:pathData="M23,49h26v3h-26z" />
+</vector>

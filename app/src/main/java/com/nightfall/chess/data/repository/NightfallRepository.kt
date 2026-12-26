@@ -1,9 +1,17 @@
 package com.nightfall.chess.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.nightfall.chess.core.chess.Game
 import com.nightfall.chess.core.chess.Pgn
+import com.nightfall.chess.core.events.ChessPassCatalog
 import com.nightfall.chess.core.events.EventMissionProgress
+import com.nightfall.chess.core.events.PhantomEventsCatalog
+import com.nightfall.chess.core.events.PhantomObjectiveState
+import com.nightfall.chess.core.events.RewardCategory
+import com.nightfall.chess.core.events.RewardInventoryItem
+import com.nightfall.chess.core.events.SeasonChallengeStatus
+import com.nightfall.chess.core.events.SeasonManager
 import com.nightfall.chess.core.events.SeasonalEventsEngine
 import com.nightfall.chess.core.rating.AchievementDef
 import com.nightfall.chess.core.rating.AchievementEngine
@@ -30,23 +38,41 @@ import com.nightfall.chess.core.rating.TournamentFormat
 import com.nightfall.chess.core.review.Classifier
 import com.nightfall.chess.core.review.Label
 import com.nightfall.chess.core.review.OpeningBook
+import com.nightfall.chess.core.review.Phase
 import com.nightfall.chess.core.review.PositionEval
 import com.nightfall.chess.core.review.Review
 import com.nightfall.chess.core.training.OfflinePuzzle
 import com.nightfall.chess.core.training.PuzzleBook
 import com.nightfall.chess.data.local.db.AchievementEntity
+import com.nightfall.chess.data.local.db.ActiveMatchEntity
 import com.nightfall.chess.data.local.db.ChallengeClaimEntity
+import com.nightfall.chess.data.local.db.ChessPassEntity
 import com.nightfall.chess.data.local.db.CustomPuzzleEntity
+import com.nightfall.chess.data.local.db.DailyChallengeEntity
 import com.nightfall.chess.data.local.db.EndgameCompletionEntity
+import com.nightfall.chess.data.local.db.EventEntity
+import com.nightfall.chess.data.local.db.EventLeaderboardEntity
+import com.nightfall.chess.data.local.db.EventObjectiveEntity
+import com.nightfall.chess.data.local.db.EventProgressEntity
+import com.nightfall.chess.data.local.db.EventRewardEntity
+import com.nightfall.chess.data.local.db.GameAnalysisEntity
 import com.nightfall.chess.data.local.db.GameEntity
 import com.nightfall.chess.data.local.db.LessonCompletionEntity
 import com.nightfall.chess.data.local.db.NightfallDatabase
+import com.nightfall.chess.data.local.db.PassRewardEntity
+import com.nightfall.chess.data.local.db.PassTierEntity
+import com.nightfall.chess.data.local.db.PlayerRewardEntity
 import com.nightfall.chess.data.local.db.ProfileEntity
 import com.nightfall.chess.data.local.db.PuzzleAttemptEntity
 import com.nightfall.chess.data.local.db.RankHistoryEntity
 import com.nightfall.chess.data.local.db.RatingHistoryEntity
+import com.nightfall.chess.data.local.db.RepertoireLineEntity
+import com.nightfall.chess.data.local.db.RewardTransactionEntity
+import com.nightfall.chess.data.local.db.SeasonEntity
 import com.nightfall.chess.data.local.db.TournamentEntity
+import com.nightfall.chess.data.local.db.WeeklyChallengeEntity
 import com.nightfall.chess.data.local.prefs.SettingsDataStore
+import com.nightfall.chess.core.customization.VictoryAnimationStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -133,6 +159,72 @@ class NightfallRepository(
 
     fun observeTournaments(): Flow<List<TournamentEntity>> =
         settings.settings.flatMapLatest { s -> db.tournamentDao().observeForProfile(s.activeProfileId) }
+
+    fun observeActiveMatch(): Flow<ActiveMatchEntity?> =
+        settings.settings.flatMapLatest { s -> db.activeMatchDao().observeForProfile(s.activeProfileId) }
+
+    fun observeRewardTransactions(): Flow<List<RewardTransactionEntity>> =
+        settings.settings.flatMapLatest { s -> db.rewardTransactionDao().observeForProfile(s.activeProfileId) }
+
+    suspend fun getActiveMatch(): ActiveMatchEntity? = db.activeMatchDao().getForProfile(activeProfileId())
+
+    suspend fun saveActiveMatch(entity: ActiveMatchEntity) {
+        db.activeMatchDao().upsert(entity.copy(profileId = activeProfileId(), updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun clearActiveMatch() {
+        db.activeMatchDao().clearForProfile(activeProfileId())
+    }
+
+    suspend fun getCachedGameAnalysis(gameId: String): GameAnalysisEntity? = db.gameAnalysisDao().getByGameId(gameId)
+
+    fun observeRepertoire(): Flow<List<RepertoireLineEntity>> =
+        settings.settings.flatMapLatest { s -> db.repertoireDao().observeForProfile(s.activeProfileId) }
+
+    fun observeChessPass(): Flow<ChessPassEntity?> =
+        settings.settings.flatMapLatest { s ->
+            db.seasonPassDao().observeChessPass(s.activeProfileId, SeasonManager.phantomAscension.id)
+        }
+
+    fun observePlayerRewards(): Flow<List<PlayerRewardEntity>> =
+        settings.settings.flatMapLatest { s -> db.seasonPassDao().observePlayerRewards(s.activeProfileId) }
+
+    fun observeEventProgress(): Flow<List<EventProgressEntity>> =
+        settings.settings.flatMapLatest { s -> db.seasonPassDao().observeEventProgress(s.activeProfileId) }
+
+    fun observeSeasonLeaderboard(): Flow<List<EventLeaderboardEntity>> =
+        db.seasonPassDao().observeLeaderboard(SeasonManager.phantomAscension.id)
+
+    suspend fun saveRepertoireLine(
+        title: String,
+        sideIsWhite: Boolean,
+        eco: String,
+        movesUci: List<String>,
+        startFen: String = com.nightfall.chess.core.chess.Position.START_FEN,
+    ): Boolean {
+        if (movesUci.isEmpty()) return false
+        var p = com.nightfall.chess.core.chess.Position.fromFen(startFen)
+        for (u in movesUci) {
+            val m = runCatching { com.nightfall.chess.core.chess.Move.fromUci(u) }.getOrNull() ?: return false
+            if (!p.legalMoves().contains(m)) return false
+            p = p.play(m)
+        }
+        val pid = activeProfileId()
+        db.repertoireDao().upsert(
+            RepertoireLineEntity(
+                id = UUID.randomUUID().toString(),
+                profileId = pid,
+                title = title.ifBlank { "Custom Line (${movesUci.size} ply)" },
+                sideIsWhite = sideIsWhite,
+                eco = eco,
+                movesUciCsv = movesUci.joinToString(","),
+                fen = p.fen(),
+            ),
+        )
+        return true
+    }
+
+    suspend fun deleteRepertoireLine(id: String) = db.repertoireDao().deleteById(id)
 
     suspend fun activeProfileId(): String = settings.settings.map { it.activeProfileId }.first()
 
@@ -229,6 +321,67 @@ class NightfallRepository(
     suspend fun clearGameHistoryForActiveProfile() {
         val pid = activeProfileId()
         db.gameDao().deleteAllForProfile(pid)
+    }
+
+    suspend fun clearTrainingHistoryForActiveProfile() {
+        val pid = activeProfileId()
+        db.puzzleAttemptDao().deleteAllForProfile(pid)
+        db.lessonCompletionDao().deleteAllForProfile(pid)
+        db.endgameCompletionDao().deleteAllForProfile(pid)
+        settings.update {
+            it.copy(
+                dailyPuzzleSolvedDate = "",
+                bestReflexScore = 0,
+                bestSoloChessStreak = 0,
+            )
+        }
+    }
+
+    suspend fun resetSettingsOnly() {
+        settings.resetPreferencesPreservingAccount()
+    }
+
+    suspend fun collectStorageDiagnostics(): Map<String, Long> =
+        withContext(Dispatchers.IO) {
+            val pid = activeProfileId()
+            val dbBase = context.getDatabasePath("nightfall_chess.db")
+            val dbBytes =
+                listOf(
+                    dbBase,
+                    java.io.File("${dbBase.absolutePath}-wal"),
+                    java.io.File("${dbBase.absolutePath}-shm"),
+                ).sumOf { if (it.exists()) it.length() else 0L }
+            fun dirBytes(f: java.io.File): Long =
+                if (!f.exists()) 0L
+                else if (f.isFile) f.length()
+                else f.listFiles()?.sumOf { dirBytes(it) } ?: 0L
+            val cacheBytes = dirBytes(context.cacheDir) + dirBytes(context.codeCacheDir)
+            val gamesCount = db.gameDao().getAllGames(pid).size.toLong()
+            val attemptsCount = db.puzzleAttemptDao().getAllAttempts(pid).size.toLong()
+            val repertoireCount = db.repertoireDao().getAllForProfile(pid).size.toLong()
+            val customPuzzleCount = db.customPuzzleDao().countForProfile(pid).toLong()
+            mapOf(
+                "dbBytes" to dbBytes,
+                "cacheBytes" to cacheBytes,
+                "gamesCount" to gamesCount,
+                "attemptsCount" to attemptsCount,
+                "repertoireCount" to repertoireCount,
+                "customPuzzleCount" to customPuzzleCount,
+            )
+        }
+
+    fun clearTemporaryCacheSafe(): Long {
+        fun deleteChildren(dir: java.io.File): Long {
+            if (!dir.exists()) return 0L
+            var cleared = 0L
+            dir.listFiles()?.forEach { child ->
+                if (child.isDirectory) cleared += deleteChildren(child)
+                val len = if (child.isFile) child.length() else 0L
+                if (child.delete()) cleared += len
+            }
+            return cleared
+        }
+        return deleteChildren(context.cacheDir)
     }
 
     suspend fun resetActiveProfile() {
@@ -465,10 +618,13 @@ class NightfallRepository(
                     ),
                 )
                 if (leagueTrans.promoted) {
-                    xpGain += newLeague.rewardXp
-                    if (newLeague.rewardCoins > 0) {
-                        settings.update { it.copy(playerCoins = it.playerCoins + newLeague.rewardCoins) }
-                    }
+                    grantRewardTransaction(
+                        txKey = "league_promo_${timeCategory.name}_${newLeague.id}_${entity.id}",
+                        source = "LEAGUE_PROMOTION",
+                        xpDelta = newLeague.rewardXp,
+                        coinDelta = newLeague.rewardCoins,
+                        description = "Promoted to ${newLeague.name} (${timeCategory.label})",
+                    )
                 }
             }
             _rankedMatchResults.tryEmit(
@@ -507,7 +663,20 @@ class NightfallRepository(
                 }
         }
 
-        db.profileDao().upsert(updatedProfile.copy(xp = updatedProfile.xp + xpGain))
+        val latestAfterPromo = db.profileDao().getProfile(profile.id) ?: updatedProfile
+        db.profileDao().upsert(latestAfterPromo.copy(xp = latestAfterPromo.xp + xpGain))
+        db.activeMatchDao().clearForProfile(profile.id)
+        val passXp = ChessPassCatalog.validatedMatchPassXp(game.moves.size, score == 1.0, score == 0.5)
+        if (passXp > 0) {
+            grantSeasonPassXpAtomic(
+                profileId = profile.id,
+                txKey = "pass_game_${entity.id}",
+                source = "MATCH_COMPLETION",
+                passXpDelta = passXp,
+                coinDelta = if (score == 1.0) 15 else 5,
+                description = "Completed ${timeCategory.label} match (${game.moves.size} ply)",
+            )
+        }
         evaluateChallenges()
         evaluateAchievements()
         return entity
@@ -521,6 +690,7 @@ class NightfallRepository(
         val myBrilliants = review.count(entity.playerIsWhite, Label.Brilliant)
         val myMistakes = review.count(entity.playerIsWhite, Label.Mistake)
         val myBlunders = review.count(entity.playerIsWhite, Label.Blunder)
+        val evalJsonStr = EvalSerializer.encode(evals)
         db.gameDao().upsert(
             entity.copy(
                 hasReview = true,
@@ -532,11 +702,42 @@ class NightfallRepository(
                 blunderCount = myBlunders,
                 eco = review.eco ?: entity.eco,
                 openingName = review.opening ?: entity.openingName,
-                evalJson = EvalSerializer.encode(evals),
+                evalJson = evalJsonStr,
+            ),
+        )
+        val wPhases = review.phases(true)
+        val bPhases = review.phases(false)
+        fun midAcc(map: Map<Phase, Double?>): Double {
+            val vals = listOfNotNull(map[Phase.Tactics], map[Phase.Strategy])
+            return if (vals.isEmpty()) 0.0 else vals.average()
+        }
+        val summaryNote =
+            "White ${"%.1f".format(review.accuracyWhite)}% · Black ${"%.1f".format(review.accuracyBlack)}% · ${review.opening ?: "Unclassified Opening"}"
+        db.gameAnalysisDao().upsert(
+            GameAnalysisEntity(
+                gameId = gameId,
+                engineVersion = "Stockfish 17.1",
+                depth = depth,
+                openingAccuracyWhite = wPhases[Phase.Opening] ?: 0.0,
+                middlegameAccuracyWhite = midAcc(wPhases),
+                endgameAccuracyWhite = wPhases[Phase.Endgame] ?: 0.0,
+                openingAccuracyBlack = bPhases[Phase.Opening] ?: 0.0,
+                middlegameAccuracyBlack = midAcc(bPhases),
+                endgameAccuracyBlack = bPhases[Phase.Endgame] ?: 0.0,
+                summaryNote = summaryNote,
+                evalJson = evalJsonStr,
             ),
         )
         val profile = ensureDefaultProfile()
         db.profileDao().upsert(touchDailyStreak(profile).copy(xp = profile.xp + 25))
+        grantSeasonPassXpAtomic(
+            profileId = profile.id,
+            txKey = "pass_review_$gameId",
+            source = "GAME_REVIEW",
+            passXpDelta = 25,
+            coinDelta = 10,
+            description = "Analyzed match with Stockfish 17.1",
+        )
         evaluateAchievements()
         return review
     }
@@ -637,6 +838,16 @@ class NightfallRepository(
                 xp = profile.xp + if (solvedClean) 20 else 5,
             ),
         )
+        if (solvedClean) {
+            grantSeasonPassXpAtomic(
+                profileId = profile.id,
+                txKey = "pass_puz_${puzzle.id}_${System.currentTimeMillis() / 1000L}",
+                source = "PUZZLE_SOLVE",
+                passXpDelta = 18,
+                coinDelta = 5,
+                description = "Solved tactical puzzle #${puzzle.id}",
+            )
+        }
         evaluateChallenges()
         evaluateAchievements()
         return delta
@@ -866,6 +1077,46 @@ class NightfallRepository(
         }
     }
 
+    /**
+     * Atomically records a unique reward transaction inside a Room DB transaction.
+     * Prevents double-grants across rapid clicks or replayed claims.
+     */
+    suspend fun grantRewardTransaction(
+        txKey: String,
+        source: String,
+        xpDelta: Int,
+        coinDelta: Int,
+        description: String,
+        bonusBannerId: String? = null,
+        bonusAvatarId: String? = null,
+    ): Boolean {
+        val pid = activeProfileId()
+        val inserted =
+            db.withTransaction {
+                val tx =
+                    RewardTransactionEntity(
+                        profileId = pid,
+                        txKey = txKey,
+                        source = source,
+                        xpDelta = xpDelta,
+                        coinDelta = coinDelta,
+                        description = description,
+                    )
+                val rowId = db.rewardTransactionDao().insertIgnore(tx)
+                if (rowId == -1L) return@withTransaction false
+                val prof = db.profileDao().getProfile(pid) ?: ProfileEntity(id = pid, username = "NightfallPlayer")
+                var nextProf = prof.copy(xp = prof.xp + xpDelta.coerceAtLeast(0))
+                if (bonusBannerId != null) nextProf = nextProf.copy(profileBackgroundId = bonusBannerId)
+                if (bonusAvatarId != null) nextProf = nextProf.copy(avatarKey = bonusAvatarId)
+                db.profileDao().upsert(nextProf)
+                true
+            }
+        if (inserted && coinDelta != 0) {
+            settings.update { it.copy(playerCoins = (it.playerCoins + coinDelta).coerceAtLeast(0)) }
+        }
+        return inserted
+    }
+
     suspend fun claimDailyTask(status: DailyTaskStatus): Boolean {
         if (!status.complete || status.claimed) return false
         syncTrustedClock()
@@ -874,11 +1125,18 @@ class NightfallRepository(
         val pid = activeProfileId()
         val key = DailyRewardEngine.claimKey(status.task.id, trustedDay)
         if (db.challengeClaimDao().countClaim(pid, key) > 0) return false
-        db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = key))
-        val latest = ensureDefaultProfile()
-        db.profileDao().upsert(latest.copy(xp = latest.xp + status.task.xpReward))
-        settings.update { it.copy(playerCoins = it.playerCoins + status.task.coinReward) }
-        return true
+        val granted =
+            grantRewardTransaction(
+                txKey = key,
+                source = "DAILY_TASK",
+                xpDelta = status.task.xpReward,
+                coinDelta = status.task.coinReward,
+                description = status.task.title,
+            )
+        if (granted) {
+            db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = key))
+        }
+        return granted
     }
 
     suspend fun claimDailyMysteryChest(): MysteryRewardOutcome? {
@@ -888,16 +1146,19 @@ class NightfallRepository(
         val pid = activeProfileId()
         val key = DailyRewardEngine.chestClaimKey(trustedDay)
         if (db.challengeClaimDao().countClaim(pid, key) > 0) return null
-        db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = key))
         val outcome = DailyRewardEngine.rollMysteryReward(System.currentTimeMillis() xor trustedDay)
-        val latest = ensureDefaultProfile()
-        var updatedProfile = latest.copy(xp = latest.xp + outcome.xpGain)
-        outcome.bonusBannerId?.let { bid -> updatedProfile = updatedProfile.copy(profileBackgroundId = bid) }
-        outcome.bonusAvatarId?.let { aid -> updatedProfile = updatedProfile.copy(avatarKey = aid) }
-        db.profileDao().upsert(updatedProfile)
-        if (outcome.coinGain > 0) {
-            settings.update { it.copy(playerCoins = it.playerCoins + outcome.coinGain) }
-        }
+        val granted =
+            grantRewardTransaction(
+                txKey = key,
+                source = "MYSTERY_CHEST",
+                xpDelta = outcome.xpGain,
+                coinDelta = outcome.coinGain,
+                description = outcome.label,
+                bonusBannerId = outcome.bonusBannerId,
+                bonusAvatarId = outcome.bonusAvatarId,
+            )
+        if (!granted) return null
+        db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = key))
         return outcome
     }
 
@@ -911,10 +1172,368 @@ class NightfallRepository(
         val pid = activeProfileId()
         val key = SeasonalEventsEngine.missionClaimKey(progress.mission.id)
         if (db.challengeClaimDao().countClaim(pid, key) > 0) return false
-        db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = key))
-        val latest = ensureDefaultProfile()
-        db.profileDao().upsert(latest.copy(xp = latest.xp + progress.mission.xpReward))
-        settings.update { it.copy(playerCoins = it.playerCoins + progress.mission.coinReward) }
-        return true
+        val granted =
+            grantRewardTransaction(
+                txKey = key,
+                source = "EVENT_MISSION",
+                xpDelta = progress.mission.xpReward,
+                coinDelta = progress.mission.coinReward,
+                description = "${ev.title}: ${progress.mission.title}",
+            )
+        if (granted) {
+            db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = key))
+        }
+        return granted
+    }
+
+    // ==================== PHANTOM ASCENSION SEASON & CHESS PASS REPOSITORY ====================
+
+    suspend fun ensureSeasonSeeded() {
+        val pid = activeProfileId()
+        val dao = db.seasonPassDao()
+        dao.upsertSeasons(
+            SeasonManager.allSeasons.map { s ->
+                SeasonEntity(
+                    id = s.id,
+                    number = s.number,
+                    title = s.title,
+                    subtitle = s.subtitle,
+                    durationDays = s.durationDays,
+                    startEpochDay = s.startEpochDay,
+                    endEpochDay = s.endEpochDay,
+                    archived = s.id != SeasonManager.activeSeason().id,
+                )
+            },
+        )
+        dao.upsertEvents(
+            PhantomEventsCatalog.events.map { e ->
+                EventEntity(
+                    id = e.id,
+                    seasonId = SeasonManager.phantomAscension.id,
+                    kind = e.kind.name,
+                    title = e.title,
+                    subtitle = e.subtitle,
+                    themeName = e.themeName,
+                    startDayOffset = e.startDayOffset,
+                    endDayOffset = e.endDayOffset,
+                )
+            },
+        )
+        dao.upsertEventRewards(
+            PhantomEventsCatalog.events.flatMap { ev ->
+                ev.objectives.map { obj ->
+                    EventRewardEntity(
+                        eventId = ev.id,
+                        rewardId = obj.rewardId ?: obj.id,
+                        title = obj.title,
+                        category = if (obj.rewardId != null) "COSMETIC" else "XP_COINS",
+                        passXp = obj.passXpReward,
+                        coins = obj.coinReward,
+                    )
+                }
+            },
+        )
+        dao.upsertPassTiers(
+            ChessPassCatalog.tiers.map { t ->
+                PassTierEntity(
+                    seasonId = SeasonManager.phantomAscension.id,
+                    tier = t.tier,
+                    xpRequiredTotal = t.xpRequiredTotal,
+                    rewardId = t.reward.rewardId,
+                )
+            },
+        )
+        dao.upsertPassRewards(
+            ChessPassCatalog.tiers.map { t ->
+                PassRewardEntity(
+                    seasonId = SeasonManager.phantomAscension.id,
+                    tier = t.tier,
+                    rewardId = t.reward.rewardId,
+                    title = t.reward.title,
+                    category = t.reward.category.name,
+                    linkedAssetId = t.reward.linkedAssetId,
+                    coinsGranted = t.reward.coinsGranted,
+                )
+            },
+        )
+        if (dao.getChessPass(pid, SeasonManager.phantomAscension.id) == null) {
+            dao.upsertChessPass(ChessPassEntity(profileId = pid, seasonId = SeasonManager.phantomAscension.id))
+        }
+    }
+
+    suspend fun grantSeasonPassXpAtomic(
+        profileId: String,
+        txKey: String,
+        source: String,
+        passXpDelta: Int,
+        coinDelta: Int,
+        description: String,
+    ): Boolean {
+        if (passXpDelta <= 0 && coinDelta <= 0) return false
+        val season = SeasonManager.phantomAscension
+        val applied =
+            db.withTransaction {
+                val tx =
+                    RewardTransactionEntity(
+                        profileId = profileId,
+                        txKey = txKey,
+                        source = source,
+                        xpDelta = passXpDelta.coerceAtLeast(0),
+                        coinDelta = coinDelta.coerceAtLeast(0),
+                        description = description,
+                    )
+                if (db.rewardTransactionDao().insertIgnore(tx) == -1L) return@withTransaction false
+                val curPass = db.seasonPassDao().getChessPass(profileId, season.id)
+                    ?: ChessPassEntity(profileId = profileId, seasonId = season.id)
+                val nextXp = (curPass.totalPassXp + passXpDelta.coerceAtLeast(0)).coerceAtLeast(0)
+                val prog = ChessPassCatalog.progressForXp(nextXp, emptySet())
+                db.seasonPassDao().upsertChessPass(
+                    curPass.copy(
+                        totalPassXp = nextXp,
+                        currentTier = prog.currentTier,
+                        seasonCompleted = prog.seasonCompleted,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+                val prof = db.profileDao().getProfile(profileId) ?: ProfileEntity(id = profileId, username = "NightfallPlayer")
+                db.profileDao().upsert(prof.copy(xp = prof.xp + passXpDelta.coerceAtLeast(0)))
+                true
+            }
+        if (applied && coinDelta > 0) {
+            settings.update { it.copy(playerCoins = (it.playerCoins + coinDelta).coerceAtLeast(0)) }
+        }
+        return applied
+    }
+
+    suspend fun claimChessPassTier(tier: Int): Boolean {
+        val tierDef = ChessPassCatalog.tiers.firstOrNull { it.tier == tier } ?: return false
+        val pid = activeProfileId()
+        val season = SeasonManager.phantomAscension
+        val key = ChessPassCatalog.tierClaimKey(season.id, tier)
+        var grantedCoins = 0
+        val ok =
+            db.withTransaction {
+                val pass = db.seasonPassDao().getChessPass(pid, season.id) ?: return@withTransaction false
+                if (pass.totalPassXp < tierDef.xpRequiredTotal) return@withTransaction false
+                if (db.challengeClaimDao().countClaim(pid, key) > 0) return@withTransaction false
+                val rowId = db.rewardTransactionDao().insertIgnore(
+                    RewardTransactionEntity(
+                        profileId = pid,
+                        txKey = key,
+                        source = "CHESS_PASS_TIER",
+                        xpDelta = 0,
+                        coinDelta = tierDef.reward.coinsGranted.coerceAtLeast(0),
+                        description = "Chess Pass Tier ${tierDef.tier}: ${tierDef.reward.title}",
+                    ),
+                )
+                if (rowId == -1L) return@withTransaction false
+                db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = key))
+                if (tierDef.reward.category != RewardCategory.CURRENCY) {
+                    db.seasonPassDao().insertRewardIgnore(
+                        PlayerRewardEntity(
+                            profileId = pid,
+                            rewardId = tierDef.reward.rewardId,
+                            title = tierDef.reward.title,
+                            category = tierDef.reward.category.name,
+                            linkedAssetId = tierDef.reward.linkedAssetId,
+                            sourceLabel = "Chess Pass Tier ${tierDef.tier}",
+                        ),
+                    )
+                }
+                grantedCoins = tierDef.reward.coinsGranted.coerceAtLeast(0)
+                true
+            }
+        if (ok && grantedCoins > 0) {
+            settings.update { it.copy(playerCoins = (it.playerCoins + grantedCoins).coerceAtLeast(0)) }
+        }
+        return ok
+    }
+
+    suspend fun claimAllUnlockedPassTiers(unlockedTier: Int, claimedTiers: Set<Int>): Int {
+        var count = 0
+        for (t in 1..unlockedTier) {
+            if (t !in claimedTiers && claimChessPassTier(t)) count++
+        }
+        return count
+    }
+
+    suspend fun claimPhantomObjective(state: PhantomObjectiveState): Boolean {
+        if (!state.claimableNow || state.claimed) return false
+        syncTrustedClock()
+        val pid = activeProfileId()
+        val obj = state.def
+        val key = PhantomEventsCatalog.objectiveClaimKey(obj.id)
+        val granted = grantSeasonPassXpAtomic(
+            profileId = pid,
+            txKey = key,
+            source = "PHANTOM_EVENT",
+            passXpDelta = obj.passXpReward,
+            coinDelta = obj.coinReward,
+            description = "Event objective: ${obj.title}",
+        )
+        if (granted) {
+            db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = key))
+            obj.rewardId?.let { rid ->
+                db.seasonPassDao().insertRewardIgnore(
+                    PlayerRewardEntity(
+                        profileId = pid,
+                        rewardId = rid,
+                        title = obj.title,
+                        category = RewardCategory.BADGE.name,
+                        linkedAssetId = rid,
+                        sourceLabel = obj.eventId,
+                    ),
+                )
+            }
+        }
+        return granted
+    }
+
+    suspend fun claimSeasonChallenge(challenge: SeasonChallengeStatus, claimKey: String): Boolean {
+        if (!challenge.complete || challenge.claimed) return false
+        syncTrustedClock()
+        val pid = activeProfileId()
+        if (db.challengeClaimDao().countClaim(pid, claimKey) > 0) return false
+        val granted = grantSeasonPassXpAtomic(
+            profileId = pid,
+            txKey = claimKey,
+            source = if (challenge.def.isWeekly) "SEASON_WEEKLY" else "SEASON_DAILY",
+            passXpDelta = challenge.def.passXpReward,
+            coinDelta = challenge.def.coinReward,
+            description = challenge.def.title,
+        )
+        if (granted) {
+            db.challengeClaimDao().insert(ChallengeClaimEntity(profileId = pid, claimKey = claimKey))
+        }
+        return granted
+    }
+
+    suspend fun equipRewardItem(item: RewardInventoryItem, equip: Boolean) {
+        val pid = activeProfileId()
+        if (!item.claimed) return
+        if (equip) {
+            db.seasonPassDao().equipExclusiveInCategory(pid, item.category.name, item.rewardId)
+            when (item.category) {
+                RewardCategory.CHESSBOARD -> settings.update { it.copy(boardThemeId = item.linkedAssetId) }
+                RewardCategory.CHESS_PIECES -> settings.update { it.copy(pieceSetId = item.linkedAssetId, animePieceThemeId = "none") }
+                RewardCategory.SOUND -> settings.update { it.copy(soundSetId = item.linkedAssetId) }
+                RewardCategory.EFFECT -> {
+                    val style = VictoryAnimationStyle.entries.firstOrNull { it.name == item.linkedAssetId } ?: VictoryAnimationStyle.VIOLET_BURST
+                    settings.update { it.copy(victoryAnimation = style) }
+                }
+                RewardCategory.AVATAR -> {
+                    val p = ensureDefaultProfile()
+                    db.profileDao().upsert(p.copy(avatarKey = item.linkedAssetId))
+                }
+                RewardCategory.FRAME -> {
+                    val p = ensureDefaultProfile()
+                    db.profileDao().upsert(p.copy(profileFrameId = item.linkedAssetId))
+                }
+                RewardCategory.TITLE -> {
+                    val p = ensureDefaultProfile()
+                    db.profileDao().upsert(p.copy(title = item.linkedAssetId))
+                }
+                RewardCategory.BADGE -> {
+                    val p = ensureDefaultProfile()
+                    db.profileDao().upsert(p.copy(profileBadgeId = item.linkedAssetId))
+                }
+                RewardCategory.EMOJI -> {
+                    settings.update { cur ->
+                        val parts = cur.favoriteEmojiIdsCsv.split(',').filter { s -> s.isNotBlank() }.toMutableList()
+                        if (item.linkedAssetId !in parts) parts.add(0, item.linkedAssetId)
+                        cur.copy(favoriteEmojiIdsCsv = parts.take(8).joinToString(","))
+                    }
+                }
+                RewardCategory.CURRENCY -> Unit
+            }
+        } else {
+            db.seasonPassDao().setEquippedState(pid, item.rewardId, false)
+        }
+    }
+
+    suspend fun syncSeasonProgressSnapshot(
+        snapshots: List<com.nightfall.chess.core.events.PhantomEventSnapshot>,
+        passXp: Int,
+        puzzleBest: Int,
+        winStreak: Int,
+        dailyStatuses: List<SeasonChallengeStatus> = emptyList(),
+        weeklyStatuses: List<SeasonChallengeStatus> = emptyList(),
+        utcEpochDay: Long = 0L,
+        utcWeek: Long = 0L,
+    ) {
+        val pid = activeProfileId()
+        val prof = ensureDefaultProfile()
+        val dao = db.seasonPassDao()
+        val bossDefeated = snapshots.firstOrNull { it.def.id == "ev_dragons_gambit" }?.completedObjectives ?: 0
+        val totalPts = snapshots.sumOf { it.earnedPoints }
+        dao.upsertEventProgress(
+            snapshots.map { s ->
+                EventProgressEntity(
+                    profileId = pid,
+                    eventId = s.def.id,
+                    pointsEarned = s.earnedPoints,
+                    completedObjectives = s.completedObjectives,
+                    bossStagesDefeated = if (s.def.id == "ev_dragons_gambit") s.completedObjectives else 0,
+                    completed = s.allObjectivesDone,
+                )
+            },
+        )
+        dao.upsertObjectives(
+            snapshots.flatMap { snap ->
+                snap.objectives.map { st ->
+                    EventObjectiveEntity(
+                        profileId = pid,
+                        objectiveId = st.def.id,
+                        eventId = snap.def.id,
+                        progressValue = st.progress,
+                        targetValue = st.def.target,
+                        completed = st.completed,
+                        claimed = st.claimed,
+                    )
+                }
+            },
+        )
+        if (dailyStatuses.isNotEmpty() && utcEpochDay > 0L) {
+            dao.upsertDailyChallenges(
+                dailyStatuses.map { st ->
+                    DailyChallengeEntity(
+                        profileId = pid,
+                        utcEpochDay = utcEpochDay,
+                        challengeId = st.def.id,
+                        progressValue = st.progress,
+                        targetValue = st.def.target,
+                        completed = st.complete,
+                        claimed = st.claimed,
+                    )
+                },
+            )
+        }
+        if (weeklyStatuses.isNotEmpty() && utcWeek > 0L) {
+            dao.upsertWeeklyChallenges(
+                weeklyStatuses.map { st ->
+                    WeeklyChallengeEntity(
+                        profileId = pid,
+                        utcWeek = utcWeek,
+                        challengeId = st.def.id,
+                        progressValue = st.progress,
+                        targetValue = st.def.target,
+                        completed = st.complete,
+                        claimed = st.claimed,
+                    )
+                },
+            )
+        }
+        dao.upsertLeaderboardEntry(
+            EventLeaderboardEntity(
+                profileId = pid,
+                seasonId = SeasonManager.phantomAscension.id,
+                displayName = prof.displayName,
+                eventPoints = totalPts,
+                passXp = passXp,
+                puzzleBest = puzzleBest,
+                bestWinStreak = winStreak,
+                bossStages = bossDefeated,
+            ),
+        )
     }
 }

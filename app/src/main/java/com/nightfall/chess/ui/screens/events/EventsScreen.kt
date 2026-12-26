@@ -1,15 +1,10 @@
 package com.nightfall.chess.ui.screens.events
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,68 +18,72 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Leaderboard
+import androidx.compose.material.icons.rounded.MilitaryTech
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.nightfall.chess.core.customization.AvatarCatalog
+import com.nightfall.chess.R
 import com.nightfall.chess.core.customization.ProfileBannerCatalog
-import com.nightfall.chess.core.events.EventActivityStats
-import com.nightfall.chess.core.events.EventMissionProgress
+import com.nightfall.chess.core.events.ChessPassCatalog
 import com.nightfall.chess.core.events.EventStatus
-import com.nightfall.chess.core.events.SeasonalEventsEngine
+import com.nightfall.chess.core.events.PhantomEventKind
+import com.nightfall.chess.core.events.PhantomEventSnapshot
+import com.nightfall.chess.core.events.PhantomEventsCatalog
+import com.nightfall.chess.core.events.SeasonChallengeEngine
+import com.nightfall.chess.core.events.SeasonManager
+import com.nightfall.chess.core.rating.DailyActivitySnapshot
 import com.nightfall.chess.ui.NightfallViewModel
-import com.nightfall.chess.ui.theme.AvatarPortraitCanvas
+import com.nightfall.chess.ui.navigation.Routes
 import com.nightfall.chess.ui.theme.BannerArtworkCanvas
-import com.nightfall.chess.ui.theme.BoardThemes
 import com.nightfall.chess.ui.theme.NfColors
 import com.nightfall.chess.ui.theme.NightfallCard
 import com.nightfall.chess.ui.theme.NightfallPrimaryButton
 import com.nightfall.chess.ui.theme.NightfallSecondaryButton
 import com.nightfall.chess.ui.theme.NightfallTag
 import com.nightfall.chess.ui.theme.NightfallTopBar
+import com.nightfall.chess.ui.theme.nfBody
+import com.nightfall.chess.ui.theme.nfDisplay
 import com.nightfall.chess.ui.theme.nightfallBackground
 import kotlinx.coroutines.delay
-import java.time.ZoneId
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.random.Random
 
 @Composable
 fun EventsScreen(
     vm: NightfallViewModel,
-    onOpenDrawer: () -> Unit,
+    onNavigate: (String) -> Unit,
+    onOpenEventDetail: (String) -> Unit,
+    onOpenChessPass: () -> Unit,
+    onOpenRewards: () -> Unit,
+    onOpenLeaderboard: () -> Unit,
     onPlayRanked: () -> Unit,
 ) {
     val profile by vm.profile.collectAsState()
@@ -92,356 +91,271 @@ fun EventsScreen(
     val games by vm.games.collectAsState()
     val puzzles by vm.puzzleAttempts.collectAsState()
     val claimKeys by vm.claimKeys.collectAsState()
-
-    val events = SeasonalEventsEngine.allEvents
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val activeEvent = events[selectedTab.coerceIn(0, events.lastIndex)]
+    val chessPass by vm.chessPass.collectAsState()
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1000L)
+            delay(30_000L)
             nowMs = System.currentTimeMillis()
         }
     }
 
-    val zone = ZoneId.systemDefault()
-    val countdown = SeasonalEventsEngine.evaluateStatus(activeEvent, nowMs, settings.highestSeenTimestampMs, zone)
-    val startMs = SeasonalEventsEngine.startMillis(activeEvent, zone)
-    val endMs = SeasonalEventsEngine.endMillis(activeEvent, zone)
+    val seasonSummary = remember(nowMs, settings.highestSeenTimestampMs) {
+        SeasonManager.evaluate(SeasonManager.phantomAscension, nowMs, settings.highestSeenTimestampMs)
+    }
 
-    val activityStats = remember(games, puzzles, startMs, endMs) {
-        val windowGames = games.filter { it.playedAt in startMs..endMs }
-        val wins = windowGames.count { (it.playerIsWhite && it.result == "1-0") || (!it.playerIsWhite && it.result == "0-1") }
-        val upset = windowGames.any { g ->
-            val won = (g.playerIsWhite && g.result == "1-0") || (!g.playerIsWhite && g.result == "0-1")
-            val opp = if (g.playerIsWhite) g.blackElo else g.whiteElo
-            val me = if (g.playerIsWhite) g.whiteElo else g.blackElo
-            won && opp != null && me != null && opp > me
-        }
-        val rankedMoves = windowGames.filter { it.mode == "BOT_RANKED" }.sumOf { g ->
-            val tokens = g.pgn.split(' ').count { tok -> tok.isNotBlank() && !tok.endsWith(".") && tok !in listOf("1-0", "0-1", "1/2-1/2", "*") }
-            tokens
-        }
-        val solvedPuzzles = puzzles.count { it.attemptedAt in startMs..endMs && it.solvedClean }
-        EventActivityStats(
-            matchesInWindow = windowGames.size,
-            winsInWindow = wins,
-            puzzlesInWindow = solvedPuzzles,
-            beatStrongerInWindow = upset,
-            rankedMovesInWindow = rankedMoves,
+    val seasonMetrics = remember(games, puzzles, profile, claimKeys) {
+        vm.buildSeasonActivityMetrics()
+    }
+
+    val eventSnapshots = remember(seasonMetrics, claimKeys, nowMs, settings.highestSeenTimestampMs) {
+        PhantomEventsCatalog.evaluateAll(seasonMetrics, claimKeys, nowMs, settings.highestSeenTimestampMs)
+    }
+
+    val claimedPassTiers = remember(claimKeys) {
+        (1..ChessPassCatalog.MAX_TIERS).filter { ChessPassCatalog.tierClaimKey(SeasonManager.phantomAscension.id, it) in claimKeys }.toSet()
+    }
+    val passProgress = remember(chessPass, claimedPassTiers) {
+        ChessPassCatalog.progressForXp(chessPass?.totalPassXp ?: 0, claimedPassTiers)
+    }
+
+    val liveEvents = eventSnapshots.filter { it.status == EventStatus.ACTIVE }
+    val completedEvents = eventSnapshots.filter { it.allObjectivesDone }
+    val upcomingEvents = eventSnapshots.filter { it.status == EventStatus.UPCOMING }
+    val archivedEvents = eventSnapshots.filter { it.status == EventStatus.EXPIRED }
+    val featuredEvent = liveEvents.firstOrNull { it.def.kind == PhantomEventKind.DRAGONS_GAMBIT_BOSS }
+        ?: liveEvents.firstOrNull()
+        ?: eventSnapshots.first()
+
+    val effectiveUtcDay = seasonSummary.effectiveEpochDay
+    val effectiveUtcWeek = SeasonManager.weekNumberUtc(effectiveUtcDay)
+    val dayStartMs = SeasonManager.dayMillisUtc(SeasonManager.currentUtcDate(maxOf(nowMs, settings.highestSeenTimestampMs)))
+    val weekStartMs = dayStartMs - 6L * 86_400_000L
+
+    val gamesToday = games.filter { it.playedAt >= dayStartMs && it.mode != "IMPORTED" }
+    val winsToday = gamesToday.count { (it.playerIsWhite && it.result == "1-0") || (!it.playerIsWhite && it.result == "0-1") }
+    val rapidWinsToday = gamesToday.count {
+        it.timeCategory == "RAPID" && ((it.playerIsWhite && it.result == "1-0") || (!it.playerIsWhite && it.result == "0-1"))
+    }
+    val reviewsToday = gamesToday.count { it.hasReview }
+    val puzzlesToday = puzzles.count { it.attemptedAt >= dayStartMs && it.solvedClean }
+
+    val dailyStatuses = remember(gamesToday.size, puzzlesToday, reviewsToday, settings.bestReflexScore, effectiveUtcDay, claimKeys) {
+        SeasonChallengeEngine.evaluateDaily(
+            snapshot = DailyActivitySnapshot(gamesToday.size, winsToday, puzzlesToday, false),
+            rapidWinsToday = rapidWinsToday,
+            reviewsToday = reviewsToday,
+            reflexSessionsDone = if (settings.bestReflexScore > 0) 1 else 0,
+            utcEpochDay = effectiveUtcDay,
+            claimedKeys = claimKeys,
         )
     }
 
-    val missions = remember(activeEvent, activityStats, countdown, claimKeys) {
-        SeasonalEventsEngine.progressFor(activeEvent, activityStats, countdown, claimKeys)
+    val gamesWeek = games.filter { it.playedAt >= weekStartMs && it.mode != "IMPORTED" }
+    val winsWeek = gamesWeek.count { (it.playerIsWhite && it.result == "1-0") || (!it.playerIsWhite && it.result == "0-1") }
+    val puzzlesWeekList = puzzles.filter { it.attemptedAt >= weekStartMs && it.solvedClean }
+    val themesWeek = puzzlesWeekList.flatMap { it.themes.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }.toSet().size
+    val bossDoneCount = eventSnapshots.firstOrNull { it.def.id == "ev_dragons_gambit" }?.completedObjectives ?: 0
+
+    val weeklyStatuses = remember(winsWeek, puzzlesWeekList.size, themesWeek, profile?.longestWinStreak, bossDoneCount, passProgress.totalXp, effectiveUtcWeek, claimKeys) {
+        SeasonChallengeEngine.evaluateWeekly(
+            weekly = com.nightfall.chess.core.events.WeeklyActivitySnapshot(
+                gamesThisWeek = gamesWeek.size,
+                winsThisWeek = winsWeek,
+                puzzlesThisWeek = puzzlesWeekList.size,
+                distinctThemesThisWeek = themesWeek,
+                bestWinStreakThisWeek = profile?.longestWinStreak ?: 0,
+                bossStagesDefeated = bossDoneCount,
+                seasonXpTotal = passProgress.totalXp,
+            ),
+            utcWeek = effectiveUtcWeek,
+            claimedKeys = claimKeys,
+        )
     }
-    val completedCount = missions.count { it.complete }
-    val eventProgress = completedCount.toFloat() / missions.size.coerceAtLeast(1)
 
-    val featuredBanner = ProfileBannerCatalog.byId(activeEvent.featuredBannerId)
-    val featuredAvatar = AvatarCatalog.byId(activeEvent.featuredAvatarId)
-    val featuredBoard = BoardThemes.boardById(activeEvent.featuredBoardId)
+    LaunchedEffect(eventSnapshots, dailyStatuses, weeklyStatuses, chessPass?.totalPassXp) {
+        vm.syncSeasonMetricsToDb(eventSnapshots, dailyStatuses, weeklyStatuses, effectiveUtcDay, effectiveUtcWeek)
+    }
 
-    val infinite = rememberInfiniteTransition(label = "event_fx")
-    val animPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4500, easing = LinearEasing), RepeatMode.Restart),
-        label = "fx_phase",
-    )
+    val unclaimedEventCount = eventSnapshots.sumOf { it.claimableRewardsCount }
+    val unclaimedDailyWeekly = dailyStatuses.count { it.complete && !it.claimed } + weeklyStatuses.count { it.complete && !it.claimed }
+    val totalUnclaimed = passProgress.claimableTiers.size + unclaimedEventCount + unclaimedDailyWeekly
 
-    val isChristmas = activeEvent.id == "xmas_2026"
-    val primaryCol = Color(activeEvent.primaryHex)
-    val secondaryCol = Color(activeEvent.secondaryHex)
-    val accentCol = Color(activeEvent.accentHex)
-
-    Scaffold(
-        containerColor = Color.Transparent,
-        topBar = {
-            NightfallTopBar(
-                title = "Live Seasonal Events",
-                subtitle = "Holiday Festival & New Year 2027",
-                navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(Icons.Rounded.Menu, "Menu", tint = NfColors.TextPrimary)
-                    }
-                },
+    EventsSidebarScaffold(
+        currentRoute = Routes.EVENTS,
+        seasonSummary = seasonSummary,
+        activeEventCount = liveEvents.size,
+        unclaimedRewardCount = totalUnclaimed,
+        reduceMotion = settings.reduceMotion,
+        onNavigate = onNavigate,
+    ) { openSidebar, isDocked ->
+        Column(Modifier.fillMaxSize().nightfallBackground()) {
+            EventsHeaderBar(
+                title = SeasonManager.phantomAscension.title,
+                subtitle = "${SeasonManager.phantomAscension.subtitle} · ${seasonSummary.countdownLabel()}",
+                activeEventCount = liveEvents.size,
+                unclaimedRewardCount = totalUnclaimed,
+                showSidebarButton = !isDocked,
+                onOpenSidebar = openSidebar,
+                onOpenChessPass = onOpenChessPass,
             )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .nightfallBackground()
-                .padding(padding),
-        ) {
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = NfColors.Charcoal,
-                contentColor = accentCol,
-            ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("🎄 Christmas 2026", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("🎆 New Year 2027", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // 1. Seasonal Hero Card with Theme ParticleFX & Fixed Deadline Countdown
+                // Season + Pass Quick Strip
                 item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        color = primaryCol,
-                        border = BorderStroke(1.5.dp, accentCol.copy(alpha = 0.7f)),
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFF1D1336), Color(0xFF0E0B1A))))
+                            .border(1.dp, NfColors.ElectricPurple.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                            .padding(16.dp),
                     ) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            BannerArtworkCanvas(featuredBanner, Modifier.fillMaxWidth().height(210.dp).alpha(0.32f))
-                            if (!settings.reduceMotion && countdown.status != EventStatus.EXPIRED) {
-                                Canvas(Modifier.matchParentSize()) {
-                                    val rng = Random(if (isChristmas) 2026 else 2027)
-                                    if (isChristmas) {
-                                        // Falling snowflakes
-                                        repeat(28) { i ->
-                                            val x = rng.nextFloat() * size.width
-                                            val speed = 0.55f + rng.nextFloat() * 0.7f
-                                            val baseY = rng.nextFloat()
-                                            val y = ((baseY + animPhase * speed) % 1f) * size.height
-                                            drawCircle(
-                                                color = Color.White.copy(alpha = 0.45f),
-                                                radius = 2f + (i % 3) * 1.3f,
-                                                center = Offset(x, y),
-                                            )
-                                        }
-                                    } else {
-                                        // Midnight fireworks sparkles
-                                        val burstCenters = listOf(Offset(size.width * 0.22f, size.height * 0.28f), Offset(size.width * 0.78f, size.height * 0.34f))
-                                        burstCenters.forEachIndexed { idx, c ->
-                                            val localT = (animPhase + idx * 0.5f) % 1f
-                                            repeat(12) { ray ->
-                                                val ang = ray * (Math.PI * 2.0 / 12.0)
-                                                val r = localT * 68f
-                                                val px = c.x + (cos(ang) * r).toFloat()
-                                                val py = c.y + (sin(ang) * r).toFloat()
-                                                drawCircle(
-                                                    color = accentCol.copy(alpha = (1f - localT) * 0.75f),
-                                                    radius = 3.2f * (1f - localT * 0.4f),
-                                                    center = Offset(px, py),
-                                                )
-                                            }
-                                        }
-                                    }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Image(painterResource(R.drawable.ic_event_phantom), contentDescription = null, modifier = Modifier.size(30.dp))
+                                Column {
+                                    Text("NIGHTFALL CHESS PASS", style = nfDisplay(16))
+                                    Text("Tier ${passProgress.currentTier}/${ChessPassCatalog.MAX_TIERS} · ${passProgress.totalXp} Pass XP", style = nfBody(12, FontWeight.SemiBold, NfColors.Lavender))
                                 }
                             }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
-                                        ),
-                                    )
-                                    .padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    NightfallTag(activeEvent.themeTag, accentCol)
-                                    NightfallTag(
-                                        text = when (countdown.status) {
-                                            EventStatus.ACTIVE -> "LIVE NOW"
-                                            EventStatus.UPCOMING -> "UPCOMING"
-                                            EventStatus.EXPIRED -> "ARCHIVED"
-                                        },
-                                        color = when (countdown.status) {
-                                            EventStatus.ACTIVE -> NfColors.Emerald
-                                            EventStatus.UPCOMING -> NfColors.Cyan
-                                            EventStatus.EXPIRED -> NfColors.TextMuted
-                                        },
-                                    )
-                                }
-
-                                Text(
-                                    text = activeEvent.title,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Black,
-                                    color = Color.White,
-                                )
-                                Text(
-                                    text = activeEvent.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.85f),
-                                )
-
-                                // Deadline / Archived Strip
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = secondaryCol.copy(alpha = 0.78f),
-                                    border = BorderStroke(1.dp, accentCol.copy(alpha = 0.5f)),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (countdown.status == EventStatus.EXPIRED) Icons.Rounded.Archive else Icons.Rounded.Schedule,
-                                            contentDescription = null,
-                                            tint = accentCol,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = countdown.formatted(),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = if (countdown.status == EventStatus.EXPIRED) Color.White.copy(alpha = 0.75f) else accentCol,
-                                            )
-                                            Text(
-                                                text = "Global Event Cutoff: Jan 4, 2027 · 23:59:59 Local Time",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White.copy(alpha = 0.72f),
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Overall Progress Bar
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Event Completion", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
-                                        Text("$completedCount / ${missions.size} Missions", style = MaterialTheme.typography.labelSmall, color = accentCol, fontWeight = FontWeight.Bold)
-                                    }
-                                    LinearProgressIndicator(
-                                        progress = { eventProgress },
-                                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
-                                        color = accentCol,
-                                        trackColor = Color.Black.copy(alpha = 0.35f),
-                                    )
-                                }
-                            }
+                            NightfallTag("${settings.playerCoins} Coins", NfColors.Amber)
                         }
-                    }
-                }
-
-                // Archived Notice Card if Expired
-                if (countdown.status == EventStatus.EXPIRED) {
-                    item {
-                        NightfallCard(highlighted = false) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Archived Event State", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NfColors.Amber)
-                                Text(
-                                    "This event concluded on January 4, 2027 at 23:59:59 local time. Progress remains archived here for your records, and unclaimed rewards are now closed.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = NfColors.TextSecondary,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 2. Event Cosmetics Showcase + One-Tap Equip
-                item {
-                    NightfallCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Event Featured Cosmetics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .border(2.dp, accentCol, CircleShape),
-                                ) {
-                                    AvatarPortraitCanvas(featuredAvatar, Modifier.fillMaxSize())
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(featuredAvatar.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("Banner: ${featuredBanner.name}", style = MaterialTheme.typography.bodySmall, color = NfColors.TextSecondary)
-                                    Text("Board: ${featuredBoard.name}", style = MaterialTheme.typography.bodySmall, color = NfColors.TextSecondary)
-                                }
-                            }
-
-                            val expired = countdown.status == EventStatus.EXPIRED
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                NightfallSecondaryButton(
-                                    text = if (settings.boardThemeId == featuredBoard.id) "Board Active" else "Use Board",
-                                    enabled = !expired,
-                                    onClick = {
-                                        vm.updateSettings { it.copy(boardThemeId = featuredBoard.id) }
-                                        vm.showMessage("Applied board theme: ${featuredBoard.name}")
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                NightfallSecondaryButton(
-                                    text = "Equip Banner & Portrait",
-                                    enabled = !expired,
-                                    onClick = {
-                                        val p = profile
-                                        if (p != null) {
-                                            vm.saveAvatar(featuredAvatar.id)
-                                            vm.saveProfileCustomization(
-                                                profileBackgroundId = featuredBanner.id,
-                                                profileFrameId = p.profileFrameId,
-                                                profileBadgeId = p.profileBadgeId,
-                                                profileAccentHex = activeEvent.accentHex,
-                                                profileLayout = p.profileLayout,
-                                                profileEmojisCsv = p.profileEmojisCsv,
-                                                customAvatarUri = "",
-                                                favoriteTimeMode = p.favoriteTimeMode,
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1.3f),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3. Missions List
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Event Missions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        if (countdown.status == EventStatus.ACTIVE) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { passProgress.currentTierFraction },
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                            color = NfColors.ElectricPurple,
+                            trackColor = NfColors.Obsidian,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NightfallPrimaryButton(
+                                text = if (passProgress.claimableTiers.isNotEmpty()) "Chess Pass (${passProgress.claimableTiers.size} New)" else "Open Chess Pass",
+                                onClick = onOpenChessPass,
+                                modifier = Modifier.weight(1.2f),
+                                height = 40.dp,
+                            )
                             NightfallSecondaryButton(
-                                text = "Play Matches",
-                                onClick = onPlayRanked,
-                                modifier = Modifier.width(126.dp),
+                                text = "Inventory",
+                                onClick = onOpenRewards,
+                                modifier = Modifier.weight(0.75f),
+                                height = 40.dp,
+                            )
+                            NightfallSecondaryButton(
+                                text = "Ranks",
+                                onClick = onOpenLeaderboard,
+                                modifier = Modifier.weight(0.65f),
+                                height = 40.dp,
                             )
                         }
                     }
                 }
 
-                items(missions, key = { it.mission.id }) { mProg ->
-                    EventMissionCard(
-                        progress = mProg,
-                        accentCol = accentCol,
-                        expired = countdown.status == EventStatus.EXPIRED,
-                        onClaim = { vm.claimEventMission(mProg) },
+                // Section 1: Featured Event
+                item {
+                    SectionLabel("Featured Event", NfColors.ElectricPurple)
+                    Spacer(Modifier.height(6.dp))
+                    EventSummaryCard(
+                        snapshot = featuredEvent,
+                        highlighted = true,
+                        onOpenDetail = { onOpenEventDetail(featuredEvent.def.id) },
                     )
+                }
+
+                // Section 2: Live Now
+                item {
+                    SectionLabel("Live Now (${liveEvents.size})", NfColors.Emerald)
+                }
+                items(liveEvents, key = { it.def.id }) { snap ->
+                    EventSummaryCard(
+                        snapshot = snap,
+                        highlighted = false,
+                        onOpenDetail = { onOpenEventDetail(snap.def.id) },
+                    )
+                }
+
+                // Section 3: Daily Challenges
+                item {
+                    SectionLabel("Daily Challenges (UTC Reset)", NfColors.Cyan)
+                    Spacer(Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        dailyStatuses.forEach { st ->
+                            val key = SeasonChallengeEngine.dailyClaimKey(st.def.id, effectiveUtcDay)
+                            SeasonChallengeCard(
+                                status = st,
+                                onClaim = { vm.claimSeasonChallenge(st, key) },
+                            )
+                        }
+                    }
+                }
+
+                // Section 4: Weekly Challenges
+                item {
+                    SectionLabel("Weekly Challenges", NfColors.Lavender)
+                    Spacer(Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        weeklyStatuses.forEach { st ->
+                            val key = SeasonChallengeEngine.weeklyClaimKey(st.def.id, effectiveUtcWeek)
+                            SeasonChallengeCard(
+                                status = st,
+                                onClaim = { vm.claimSeasonChallenge(st, key) },
+                            )
+                        }
+                    }
+                }
+
+                // Section 5 & 6: Completed Events & Upcoming / Archived
+                if (completedEvents.isNotEmpty()) {
+                    item {
+                        SectionLabel("Completed Events (${completedEvents.size})", NfColors.Emerald)
+                    }
+                    items(completedEvents, key = { "done_${it.def.id}" }) { snap ->
+                        EventSummaryCard(snapshot = snap, highlighted = false, onOpenDetail = { onOpenEventDetail(snap.def.id) })
+                    }
+                }
+
+                if (upcomingEvents.isNotEmpty()) {
+                    item { SectionLabel("Upcoming Events (${upcomingEvents.size})", NfColors.Amber) }
+                    items(upcomingEvents, key = { "up_${it.def.id}" }) { snap ->
+                        EventSummaryCard(snapshot = snap, highlighted = false, onOpenDetail = { onOpenEventDetail(snap.def.id) })
+                    }
+                }
+
+                if (archivedEvents.isNotEmpty()) {
+                    item { SectionLabel("Archived Seasonal Events (${archivedEvents.size})", NfColors.TextSecondary) }
+                    items(archivedEvents, key = { "arch_${it.def.id}" }) { snap ->
+                        EventSummaryCard(snapshot = snap, highlighted = false, onOpenDetail = { onOpenEventDetail(snap.def.id) })
+                    }
+                }
+
+                // Section 7: Archived Seasons & Rewards Entry
+                item {
+                    val pastSeasons = remember(nowMs, settings.highestSeenTimestampMs) {
+                        SeasonManager.archivedSeasons(nowMs, settings.highestSeenTimestampMs)
+                    }
+                    NightfallCard {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.History, contentDescription = null, tint = NfColors.TextSecondary)
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text("Archived Season History", style = nfDisplay(14))
+                                    Text(
+                                        pastSeasons.joinToString { "${it.title} (${it.durationDays}d)" }.ifBlank { "No prior seasons archived" },
+                                        style = nfBody(11, color = NfColors.TextSecondary),
+                                    )
+                                }
+                            }
+                            NightfallSecondaryButton("Rewards", onClick = onOpenRewards, height = 38.dp)
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }
@@ -449,49 +363,259 @@ fun EventsScreen(
 }
 
 @Composable
-private fun EventMissionCard(
-    progress: EventMissionProgress,
-    accentCol: Color,
-    expired: Boolean,
+private fun SectionLabel(text: String, accent: Color) {
+    Text(text.uppercase(), style = nfDisplay(12, accent), modifier = Modifier.padding(top = 4.dp))
+}
+
+@Composable
+private fun EventSummaryCard(
+    snapshot: PhantomEventSnapshot,
+    highlighted: Boolean,
+    onOpenDetail: () -> Unit,
+) {
+    val ev = snapshot.def
+    val accent = Color(ev.accentHex)
+    val iconRes = when (ev.iconKey) {
+        "dragon" -> R.drawable.ic_event_dragon
+        "frost" -> R.drawable.ic_event_frost
+        else -> R.drawable.ic_event_phantom
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(listOf(Color(ev.primaryHex), Color(ev.secondaryHex))))
+            .border(
+                width = if (highlighted) 1.5.dp else 1.dp,
+                color = if (highlighted) accent.copy(alpha = 0.7f) else NfColors.Border,
+                shape = RoundedCornerShape(16.dp),
+            )
+            .clickable(onClick = onOpenDetail)
+            .padding(14.dp)
+            .animateContentSize(),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Image(painterResource(iconRes), contentDescription = ev.title, modifier = Modifier.size(30.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(ev.title, style = nfDisplay(16), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(ev.subtitle, style = nfBody(11, color = NfColors.TextSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            when {
+                snapshot.claimableRewardsCount > 0 -> NightfallTag("Claim ${snapshot.claimableRewardsCount}", NfColors.Emerald)
+                snapshot.allObjectivesDone -> NightfallTag("Complete", NfColors.Cyan)
+                snapshot.status == EventStatus.ACTIVE -> NightfallTag("${snapshot.daysLeft}d ${snapshot.hoursLeft}h", accent)
+                snapshot.status == EventStatus.UPCOMING -> NightfallTag("Day ${ev.startDayOffset}", NfColors.Amber)
+                else -> NightfallTag("Archived", NfColors.TextMuted)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(ev.description, style = nfBody(12, color = NfColors.TextPrimary), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(8.dp))
+
+        val frac = if (ev.objectives.isNotEmpty()) snapshot.completedObjectives.toFloat() / ev.objectives.size.toFloat() else 0f
+        LinearProgressIndicator(
+            progress = { frac.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+            color = accent,
+            trackColor = Color.Black.copy(alpha = 0.35f),
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                "${snapshot.completedObjectives}/${ev.objectives.size} Objectives · ${snapshot.earnedPoints}/${snapshot.maxPoints} pts",
+                style = nfBody(11, FontWeight.SemiBold, NfColors.TextSecondary),
+            )
+            Text("Inspect ->", style = nfBody(11, FontWeight.Bold, accent))
+        }
+    }
+}
+
+@Composable
+private fun SeasonChallengeCard(
+    status: com.nightfall.chess.core.events.SeasonChallengeStatus,
     onClaim: () -> Unit,
 ) {
-    NightfallCard(highlighted = progress.claimableNow) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(progress.mission.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                val cosmeticSuffix = progress.mission.cosmeticLabel?.let { " · Reward: $it" }.orEmpty()
+    NightfallCard(highlighted = status.complete && !status.claimed) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(status.def.title, style = nfBody(13, FontWeight.Bold))
+                Text(status.def.description, style = nfBody(11, color = NfColors.TextSecondary))
                 Text(
-                    "+${progress.mission.xpReward} Event EXP · +${progress.mission.coinReward} Coins$cosmeticSuffix",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = accentCol,
-                )
-                LinearProgressIndicator(
-                    progress = { (progress.progress.toFloat() / progress.mission.target.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                    color = if (progress.complete) NfColors.Emerald else accentCol,
-                    trackColor = NfColors.SurfaceHigh,
+                    "${status.progress}/${status.def.target} · +${status.def.passXpReward} Pass XP · +${status.def.coinReward} Coins · ${status.resetLabel}",
+                    style = nfBody(10, color = NfColors.Lavender),
                 )
             }
-
+            Spacer(Modifier.width(8.dp))
             when {
-                progress.claimed -> NightfallTag("Claimed", NfColors.Emerald)
-                expired -> NightfallPrimaryButton(
-                    text = "Ended",
-                    enabled = false,
-                    onClick = {},
-                    modifier = Modifier.width(92.dp),
-                )
-                progress.claimableNow -> NightfallPrimaryButton(
-                    text = "Claim",
-                    enabled = true,
-                    onClick = onClaim,
-                    modifier = Modifier.width(92.dp),
-                )
-                else -> NightfallTag("${progress.progress}/${progress.mission.target}", NfColors.TextMuted)
+                status.claimed -> NightfallTag("Claimed", NfColors.Emerald)
+                status.complete -> NightfallPrimaryButton("Claim", onClick = onClaim, modifier = Modifier.width(86.dp), height = 36.dp)
+                else -> NightfallTag("${status.progress}/${status.def.target}", NfColors.TextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+fun EventDetailScreen(
+    vm: NightfallViewModel,
+    eventId: String,
+    onBack: () -> Unit,
+    onLaunchDestination: (String) -> Unit,
+    onLaunchBossPhase: (String) -> Unit,
+) {
+    val profile by vm.profile.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val games by vm.games.collectAsState()
+    val puzzles by vm.puzzleAttempts.collectAsState()
+    val claimKeys by vm.claimKeys.collectAsState()
+
+    val event = PhantomEventsCatalog.events.firstOrNull { it.id == eventId } ?: PhantomEventsCatalog.events.first()
+    val metrics = remember(games, puzzles, profile, claimKeys) { vm.buildSeasonActivityMetrics() }
+    val snap = remember(event, metrics, claimKeys, settings.highestSeenTimestampMs) {
+        PhantomEventsCatalog.evaluateAll(metrics, claimKeys, System.currentTimeMillis(), settings.highestSeenTimestampMs)
+            .firstOrNull { it.def.id == event.id } ?: PhantomEventsCatalog.evaluateAll(metrics, claimKeys).first()
+    }
+    val banner = remember(event.bannerId) { ProfileBannerCatalog.byId(event.bannerId) }
+    val accent = Color(event.accentHex)
+
+    Column(Modifier.fillMaxSize().nightfallBackground()) {
+        NightfallTopBar(
+            title = event.title,
+            subtitle = "${event.themeName} · Days ${event.startDayOffset}-${event.endDayOffset}",
+            onBack = onBack,
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
+                ) {
+                    BannerArtworkCanvas(banner = banner, modifier = Modifier.fillMaxSize())
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.Bottom,
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(event.title, style = nfDisplay(20))
+                            NightfallTag(
+                                when (snap.status) {
+                                    EventStatus.ACTIVE -> "${snap.daysLeft}d ${snap.hoursLeft}h Left"
+                                    EventStatus.UPCOMING -> "Starts Day ${event.startDayOffset}"
+                                    EventStatus.EXPIRED -> "Archived"
+                                },
+                                accent,
+                            )
+                        }
+                        Text(event.description, style = nfBody(12, color = NfColors.TextPrimary))
+                    }
+                }
+            }
+
+            if (event.bossPhases.isNotEmpty()) {
+                item {
+                    NightfallCard(highlighted = true) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Dragon Boss Health", style = nfDisplay(15))
+                            Text("${snap.bossRemainingHpPercent}% HP", style = nfDisplay(15, NfColors.Crimson))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { snap.bossRemainingHpPercent / 100f },
+                            modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)),
+                            color = NfColors.Crimson,
+                            trackColor = NfColors.Obsidian,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        event.bossPhases.forEach { phase ->
+                            val defeated = phase.botId in metrics.defeatedBotIds
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${phase.bossName} (${phase.rating} Elo)", style = nfBody(13, FontWeight.Bold))
+                                    Text(phase.title, style = nfBody(11, color = NfColors.TextSecondary))
+                                }
+                                if (defeated) {
+                                    NightfallTag("Slain", NfColors.Emerald)
+                                } else {
+                                    NightfallPrimaryButton(
+                                        text = "Battle",
+                                        onClick = { onLaunchBossPhase(phase.botId) },
+                                        enabled = snap.status == EventStatus.ACTIVE,
+                                        modifier = Modifier.width(88.dp),
+                                        height = 36.dp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                if (event.bossPhases.isEmpty()) {
+                    NightfallPrimaryButton(
+                        text = if (snap.completedObjectives > 0) "Continue ${event.title}" else "Start Event Mode",
+                        onClick = { onLaunchDestination(event.launchDestination) },
+                        enabled = snap.status == EventStatus.ACTIVE,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            item {
+                SectionLabel("Objectives & Rewards", NfColors.Lavender)
+            }
+            items(snap.objectives, key = { it.def.id }) { st ->
+                val obj = st.def
+                NightfallCard(highlighted = st.claimableNow) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(obj.title, style = nfBody(14, FontWeight.Bold))
+                            Text(
+                                "${st.progress}/${obj.target} · +${obj.passXpReward} Pass XP · +${obj.coinReward} Coins · +${obj.eventPointsReward} pts",
+                                style = nfBody(11, color = NfColors.Lavender),
+                            )
+                            obj.rewardId?.let { rid ->
+                                Text("Unlocks cosmetic item: $rid", style = nfBody(11, FontWeight.SemiBold, NfColors.Amber))
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        when {
+                            st.claimed -> NightfallTag("Claimed", NfColors.Emerald)
+                            st.claimableNow -> NightfallPrimaryButton("Claim", onClick = { vm.claimPhantomObjective(st) }, modifier = Modifier.width(84.dp), height = 38.dp)
+                            else -> NightfallTag("${st.progress}/${obj.target}", NfColors.TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            item {
+                NightfallCard {
+                    Text("Event Rules", style = nfDisplay(14))
+                    Spacer(Modifier.height(6.dp))
+                    event.rules.forEach { rule ->
+                        Text("• $rule", style = nfBody(12, color = NfColors.TextSecondary))
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }

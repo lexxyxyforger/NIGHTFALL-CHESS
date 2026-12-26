@@ -91,6 +91,70 @@ object Explain {
         }
     }
 
+    /** Evidence-grounded Phantom Coach notes combining Stockfish PV + tactical geometry. */
+    fun coachAdvice(review: Review, index: Int): List<String> {
+        val mr = review.moves.getOrNull(index) ?: return emptyList()
+        val ps = review.game.positions()
+        val before = ps.getOrNull(index) ?: return emptyList()
+        val after = ps.getOrNull(index + 1) ?: return emptyList()
+        val m = review.game.moves.getOrNull(index) ?: return emptyList()
+        val notes = mutableListOf<String>()
+
+        mr.bestSan?.takeIf { it != mr.san }?.let { best ->
+            notes.add("Best candidate move: $best (evaluated against ${mr.san}).")
+        }
+
+        // Fork detection on destination square
+        val movedType = abs(after[m.to])
+        if (movedType != Piece.NONE && movedType != Piece.KING) {
+            val highTargets =
+                (0 until 64).filter { q ->
+                    val v = after[q]
+                    v != 0 && (v > 0) != mr.white && abs(v) >= Piece.KNIGHT && after.attackers(q, mr.white).contains(m.to)
+                }
+            if (highTargets.size >= 2) {
+                notes.add("Tactical Fork: ${Piece.name(movedType)} on ${sqName(m.to)} simultaneously targets ${highTargets.joinToString(" & ") { Piece.name(abs(after[it])) + " on " + sqName(it) }}.")
+            }
+        }
+
+        if (after.inCheck()) {
+            notes.add("Forcing Check: Restricts the enemy king's immediate responses.")
+        }
+
+        val hangVal = if (after.isCheckmate()) 0 else after.hanging(mr.white)
+        if (hangVal >= 3) {
+            notes.add("Tactical Threat: Your ${hangingName(after, mr.white)} lacks sufficient defense (SEE ≥ $hangVal).")
+        }
+
+        if (notes.isEmpty()) {
+            notes.add("Positional balance: Control central squares and coordinate pieces toward the king zone.")
+        }
+        return notes
+    }
+
+    fun coachAdviceForPersona(review: Review, index: Int, coachId: String): List<String> {
+        val persona = CoachPersonaCatalog.byId(coachId)
+        val base = coachAdvice(review, index)
+        val mr = review.moves.getOrNull(index) ?: return base
+        val personaLead =
+            when (persona.id) {
+                "tactician_nyx" ->
+                    if (mr.label in setOf(Label.Brilliant, Label.Great, Label.Miss, Label.Blunder)) {
+                        "${persona.glyph} ${persona.name}: Critical tactical junction — verify every forcing check or loose piece before committing."
+                    } else {
+                        "${persona.glyph} ${persona.name}: Scan candidate checks, captures, and double attacks (${mr.san})."
+                    }
+                "endgame_sage" ->
+                    "${persona.glyph} ${persona.name}: Prioritize unguarded pieces and clean structural king safety."
+                "gambit_spark" ->
+                    "${persona.glyph} ${persona.name}: Look for tempo, open files, and piece activity over passive defense."
+                "calm_mentor" ->
+                    "${persona.glyph} ${persona.name}: Solid discipline — double-check if all pieces remain defended after each move."
+                else -> "${persona.glyph} ${persona.name}: ${persona.greeting}"
+            }
+        return listOf(personaLead) + base
+    }
+
     private fun timeNote(mr: MoveReview, spent: Double?, you: String): String {
         if (spent == null) return ""
         val took = Clock.spent(spent)

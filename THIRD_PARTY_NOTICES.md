@@ -24,11 +24,11 @@ NIGHTFALL CHESS is distributed in compliance with **GNU General Public License v
   - License: **Creative Commons CC0 1.0 Universal (Public Domain Dedication)**.
 - **Master Games Archive** (`MasterGames.kt`)
   - Public-domain historical tournament games (Morphy 1858, Anderssen 1851, Byrne–Fischer 1956, Capablanca 1924).
-- **Piece Vectors, Sound Packs & Nightfall WebP Artworks** (`nf_hero_strategist.webp`, `nf_crest_ultimate.webp`, `nf_emblem_badge.webp`)
-  - Original assets bundled offline for NIGHTFALL CHESS (`assets/asset_manifest.json`).
+- **Piece Vectors, Sound Packs, Event Vectors & Nightfall WebP Artworks** (`nf_hero_strategist.webp`, `nf_crest_ultimate.webp`, `nf_emblem_badge.webp`, `ic_update_notification.xml`, `ic_event_phantom.xml`, `ic_event_dragon.xml`, `ic_event_frost.xml`, `ic_reward_chest.xml`)
+  - Original assets bundled offline for NIGHTFALL CHESS (GPL-3.0).
 
 ---
 
 ## AndroidX / Kotlin Libraries
-- AndroidX Core, Compose UI / Material 3, Navigation Compose, Room, Preferences DataStore, Kotlin Coroutines — **Apache License 2.0**.
+- AndroidX Core, Compose UI / Material 3, Navigation Compose, Room, Preferences DataStore, WorkManager, Kotlin Coroutines — **Apache License 2.0**.
 - Material Icons Extended — **Apache License 2.0**.

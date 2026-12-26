@@ -70,11 +70,31 @@ class SoundPlayer(private val appContext: Context) {
                 SoundEvent.Move, SoundEvent.Castle, SoundEvent.Promote -> settings.moveSounds
                 SoundEvent.Capture -> settings.captureSounds
                 SoundEvent.Check -> settings.checkSounds
-                SoundEvent.End -> settings.checkmateSounds
+                SoundEvent.End -> settings.checkmateSounds && settings.gameEndSounds
                 SoundEvent.Brilliant -> settings.interfaceSounds
             }
         if (!allowed) return
         play(event, settings.soundSetId, settings.soundVolume)
+    }
+
+    fun playGameStart(settings: UserSettings) {
+        if (!settings.playSounds || !settings.gameStartSounds) return
+        play(SoundEvent.Castle, settings.soundSetId, settings.soundVolume * 0.85f)
+    }
+
+    fun playLowTimeWarning(settings: UserSettings) {
+        if (!settings.playSounds || !settings.clockSoundEnabled) return
+        play(SoundEvent.Check, settings.soundSetId, (settings.soundVolume * 0.55f).coerceIn(0.15f, 0.8f))
+    }
+
+    fun playNotificationCue(settings: UserSettings) {
+        if (!settings.playSounds || !settings.notificationSounds) return
+        play(SoundEvent.Brilliant, settings.soundSetId, settings.soundVolume * 0.75f)
+    }
+
+    fun playEventPreview(event: SoundEvent, settings: UserSettings) {
+        if (settings.soundSetId == "off") return
+        play(event, settings.soundSetId, settings.soundVolume.coerceAtLeast(0.35f))
     }
 
     /** Preview used by sound selectors; respects interface sound and volume preferences. */

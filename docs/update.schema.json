@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NIGHTFALL CHESS Canonical Update Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "applicationId",
+    "versionName",
+    "versionCode",
+    "mandatory",
+    "minimumSupportedVersion",
+    "title",
+    "releaseNotes",
+    "apkUrl",
+    "releaseUrl",
+    "apkSha256",
+    "publishedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "applicationId": {
+      "type": "string",
+      "const": "com.nightfall.chess"
+    },
+    "versionName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "versionCode": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "mandatory": {
+      "type": "boolean"
+    },
+    "minimumSupportedVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "releaseNotes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "apkUrl": {
+      "type": "string",
+      "pattern": "^https://github\\.com/lexxyxyforger/NIGHTFALL-CHESS/releases/download/.+\\.apk$"
+    },
+    "releaseUrl": {
+      "type": "string",
+      "pattern": "^https://github\\.com/lexxyxyforger/NIGHTFALL-CHESS/releases/.+$"
+    },
+    "apkSha256": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "apkSizeBytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "publishedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "signatureBase64": {
+      "type": "string"
+    }
+  }
+}

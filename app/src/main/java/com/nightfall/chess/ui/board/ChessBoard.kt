@@ -49,6 +49,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +61,7 @@ import com.nightfall.chess.core.chess.ChessVariant
 import com.nightfall.chess.core.chess.Move
 import com.nightfall.chess.core.chess.Piece
 import com.nightfall.chess.core.chess.Position
+import com.nightfall.chess.core.chess.PreMoveSpec
 import com.nightfall.chess.core.chess.VariantRules
 import com.nightfall.chess.core.chess.fileOf
 import com.nightfall.chess.core.chess.rankOf
@@ -137,6 +140,13 @@ fun ChessBoard(
     hidden: Int? = null,
     hidePieces: Boolean = false,
     arrowColor: Color = NfColors.ArrowBest,
+    annotationArrows: List<Pair<Move, Color>> = emptyList(),
+    annotationCircles: List<Pair<Int, Color>> = emptyList(),
+    highlightCheckSquare: Boolean = true,
+    pieceScale: Float = 0.86f,
+    largerCoordinates: Boolean = false,
+    uppercaseCoordinates: Boolean = false,
+    talkBackEnabled: Boolean = true,
 ) {
     val animeStyle = remember(animePieceThemeId) { CustomizationCatalog.animePieceThemeById(animePieceThemeId) }
     val effectivePieceSet =
@@ -185,19 +195,32 @@ fun ChessBoard(
     val kingSq = remember(fen) { position.kingSquare(position.white) }
     val checkSq = remember(fen) { if (kingSq >= 0 && position.inCheck()) kingSq else -1 }
     val mateSq = remember(fen) { if (kingSq >= 0 && position.isCheckmate()) kingSq else -1 }
-    val lastHighlightTint = label?.let { Color(it.color).copy(alpha = 0.35f) } ?: Color(0x667C5CFF)
-    val checkColor = NfColors.Crimson
+    val lastHighlightTint = label?.let { Color(it.color).copy(alpha = 0.36f) } ?: theme.lastMoveTint
+    val checkColor = theme.checkColor
 
     val outsideCoords = showCoordinates && coordinateStyle == CoordinateStyle.OUTSIDE
     val insideCoords = showCoordinates && coordinateStyle == CoordinateStyle.INSIDE
     val animeAuraColor = if (animeStyle.id != "none" && animeStyle.auraHex != 0L) Color(animeStyle.auraHex) else null
+    val boardDescription =
+        remember(fen, checkSq, mateSq, last) {
+            buildString {
+                append(if (position.white) "White to move" else "Black to move")
+                if (mateSq >= 0) append(", checkmate")
+                else if (checkSq >= 0) append(", king in check")
+                last?.let { append(", last move ${it.uci}") }
+            }
+        }
 
     Box(
         modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(12.dp))
             .background(if (outsideCoords) NfColors.Charcoal else Color.Transparent)
-            .border(1.dp, NfColors.Border, RoundedCornerShape(12.dp)),
+            .border(1.dp, NfColors.Border, RoundedCornerShape(12.dp))
+            .then(
+                if (talkBackEnabled) Modifier.semantics { contentDescription = boardDescription }
+                else Modifier,
+            ),
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val framePad = if (outsideCoords) size.width * 0.045f else 0f
@@ -215,7 +238,7 @@ fun ChessBoard(
                             drawRect(lastHighlightTint, Offset(x, y), Size(sqSize, sqSize))
                         }
                         marks[s]?.let { drawRect(it, Offset(x, y), Size(sqSize, sqSize)) }
-                        if (s == checkSq) {
+                        if (s == checkSq && highlightCheckSquare) {
                             drawRect(
                                 brush = Brush.radialGradient(
                                     colors = listOf(checkColor.copy(alpha = 0.85f), Color.Transparent),
@@ -245,16 +268,20 @@ fun ChessBoard(
                 }
 
                 if (insideCoords) {
-                    val coordSize = (sqSize * 0.21f).coerceIn(8f, 13f).sp
+                    val coordScale = if (largerCoordinates) 1.32f else 1f
+                    val coordSize = (sqSize * 0.21f * coordScale).coerceIn(8f, 17f).sp
                     for (i in 0..7) {
-                        val fileChar = ('a' + (if (flipped) 7 - i else i)).toString()
+                        val rawFile = ('a' + (if (flipped) 7 - i else i)).toString()
+                        val fileChar = if (uppercaseCoordinates) rawFile.uppercase() else rawFile
                         val rankChar = ('1' + (if (flipped) i else 7 - i)).toString()
-                        val bottomColor = if ((i + (if (flipped) 7 else 0)) % 2 != 0) darkCol else lightCol
-                        val leftColor = if (((if (flipped) 7 else 0) + (7 - i)) % 2 != 0) darkCol else lightCol
+                        val bottomIsLight = (i + (if (flipped) 7 else 0)) % 2 != 0
+                        val leftIsLight = ((if (flipped) 7 else 0) + (7 - i)) % 2 != 0
+                        val bottomColor = if (bottomIsLight) theme.coordinateOnLight else theme.coordinateOnDark
+                        val leftColor = if (leftIsLight) theme.coordinateOnLight else theme.coordinateOnDark
                         drawText(
                             tm,
                             fileChar,
-                            Offset(i * sqSize + sqSize * 0.78f, boardLen - sqSize * 0.27f),
+                            Offset(i * sqSize + sqSize * 0.76f, boardLen - sqSize * if (largerCoordinates) 0.34f else 0.27f),
                             TextStyle(fontSize = coordSize, fontWeight = FontWeight.Bold, color = bottomColor.copy(alpha = 0.9f)),
                         )
                         drawText(
@@ -273,10 +300,10 @@ fun ChessBoard(
                         for (s in 0 until 64) {
                             if (s == hidden || s in movingTos || s in a.fadeIn) continue
                             val p = position[s]
-                            if (p != 0) drawPiece(pieces[p + 6], squareOrigin(s, flipped, sqSize), sqSize)
+                            if (p != 0) drawPiece(pieces[p + 6], squareOrigin(s, flipped, sqSize), sqSize, pieceScale = pieceScale)
                         }
                         for ((s, p) in a.fadeOut) {
-                            drawPiece(pieces[p + 6], squareOrigin(s, flipped, sqSize), sqSize, alpha = 1f - glide.value)
+                            drawPiece(pieces[p + 6], squareOrigin(s, flipped, sqSize), sqSize, alpha = 1f - glide.value, pieceScale = pieceScale)
                             val capCenter = squareCenter(s, flipped, sqSize)
                             drawCircle(
                                 color = NfColors.Crimson.copy(alpha = (1f - glide.value) * 0.65f),
@@ -287,19 +314,19 @@ fun ChessBoard(
                         }
                         for (s in a.fadeIn) {
                             val p = position[s]
-                            if (p != 0) drawPiece(pieces[p + 6], squareOrigin(s, flipped, sqSize), sqSize, alpha = glide.value)
+                            if (p != 0) drawPiece(pieces[p + 6], squareOrigin(s, flipped, sqSize), sqSize, alpha = glide.value, pieceScale = pieceScale)
                         }
                         for (sl in a.slides) {
                             val fromPt = squareOrigin(sl.from, flipped, sqSize)
                             val toPt = squareOrigin(sl.to, flipped, sqSize)
                             val cur = Offset(fromPt.x + (toPt.x - fromPt.x) * glide.value, fromPt.y + (toPt.y - fromPt.y) * glide.value)
-                            drawPiece(pieces[sl.piece + 6], cur, sqSize)
+                            drawPiece(pieces[sl.piece + 6], cur, sqSize, pieceScale = pieceScale)
                         }
                     } else {
                         for (s in 0 until 64) {
                             if (s == hidden) continue
                             val p = position[s]
-                            if (p != 0) drawPiece(pieces[p + 6], squareOrigin(s, flipped, sqSize), sqSize)
+                            if (p != 0) drawPiece(pieces[p + 6], squareOrigin(s, flipped, sqSize), sqSize, pieceScale = pieceScale)
                         }
                     }
                 }
@@ -308,6 +335,19 @@ fun ChessBoard(
                     val alphaArrow = arrowColor.copy(alpha = arrowColor.alpha * fade.value)
                     for (ar in arrows) {
                         drawArrow(ar, flipped, sqSize, alphaArrow)
+                    }
+                }
+                for ((ar, col) in annotationArrows) {
+                    drawArrow(ar, flipped, sqSize, col)
+                }
+                for ((cSq, col) in annotationCircles) {
+                    if (cSq in 0..63) {
+                        drawCircle(
+                            color = col,
+                            radius = sqSize * 0.44f,
+                            center = squareCenter(cSq, flipped, sqSize),
+                            style = Stroke(width = sqSize * 0.08f),
+                        )
                     }
                 }
 
@@ -342,9 +382,11 @@ fun ChessBoard(
             }
             if (outsideCoords) {
                 val labelColor = NfColors.TextSecondary
-                val coordSize = (framePad * 0.56f).coerceIn(7f, 11f).sp
+                val coordScale = if (largerCoordinates) 1.25f else 1f
+                val coordSize = (framePad * 0.56f * coordScale).coerceIn(7f, 14f).sp
                 for (i in 0..7) {
-                    val fileChar = ('a' + (if (flipped) 7 - i else i)).toString()
+                    val rawFile = ('a' + (if (flipped) 7 - i else i)).toString()
+                    val fileChar = if (uppercaseCoordinates) rawFile.uppercase() else rawFile
                     val rankChar = ('1' + (if (flipped) i else 7 - i)).toString()
                     val fm = tm.measure(fileChar, TextStyle(fontSize = coordSize, fontWeight = FontWeight.Bold, color = labelColor))
                     drawText(
@@ -394,6 +436,18 @@ fun InteractiveBoard(
     extraDropMoves: List<Move> = emptyList(),
     selectedDropPiece: Int? = null,
     onClearDrop: () -> Unit = {},
+    allowPreMove: Boolean = false,
+    preMoveIsWhite: Boolean = true,
+    preMove: PreMoveSpec? = null,
+    onSetPreMove: (PreMoveSpec?) -> Unit = {},
+    annotationArrows: List<Pair<Move, Color>> = emptyList(),
+    annotationCircles: List<Pair<Int, Color>> = emptyList(),
+    highlightCheckSquare: Boolean = true,
+    showCaptureIndicators: Boolean = true,
+    pieceScale: Float = 0.86f,
+    largerCoordinates: Boolean = false,
+    uppercaseCoordinates: Boolean = false,
+    talkBackEnabled: Boolean = true,
     onMove: (Move) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -412,8 +466,12 @@ fun InteractiveBoard(
     val tints =
         buildMap {
             putAll(marks)
-            for (dm in dropTargets) put(dm.to, NfColors.Cyan.copy(alpha = 0.28f))
-            selected?.let { put(it, NfColors.ElectricPurple.copy(alpha = 0.42f)) }
+            preMove?.let { pm ->
+                put(pm.from, NfColors.Amber.copy(alpha = 0.36f))
+                put(pm.to, NfColors.Amber.copy(alpha = 0.44f))
+            }
+            for (dm in dropTargets) put(dm.to, theme.selectedTint)
+            selected?.let { put(it, theme.selectedTint) }
         }
 
     fun dispatchMove(m: Move) {
@@ -444,13 +502,20 @@ fun InteractiveBoard(
             hidden = if (dragPos != null) selected else null,
             hidePieces = hidePieces,
             arrowColor = arrowColor,
+            annotationArrows = annotationArrows,
+            annotationCircles = annotationCircles,
+            highlightCheckSquare = highlightCheckSquare,
+            pieceScale = pieceScale,
+            largerCoordinates = largerCoordinates,
+            uppercaseCoordinates = uppercaseCoordinates,
+            talkBackEnabled = talkBackEnabled,
         )
 
         val outsideCoords = showCoordinates && coordinateStyle == CoordinateStyle.OUTSIDE
         Canvas(
             Modifier
                 .fillMaxSize()
-                .pointerInput(fen, flipped, enabled, autoQueen, dragAndDropEnabled, tapToMoveEnabled, moveConfirmation, outsideCoords, selectedDropPiece, dropTargets) {
+                .pointerInput(fen, flipped, enabled, allowPreMove, preMoveIsWhite, preMove, autoQueen, dragAndDropEnabled, tapToMoveEnabled, moveConfirmation, outsideCoords, selectedDropPiece, dropTargets) {
                     val framePad = if (outsideCoords) size.width * 0.045f else 0f
                     val s = (size.width - framePad * 2f) / 8f
                     fun squareAt(o: Offset): Int? {
@@ -478,8 +543,34 @@ fun InteractiveBoard(
 
                     awaitEachGesture {
                         val down = awaitFirstDown()
-                        if (!enabled) return@awaitEachGesture
+                        if (!enabled && !allowPreMove) return@awaitEachGesture
                         val startSq = squareAt(down.position)
+                        if (!enabled && allowPreMove) {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!c.pressed) break
+                            }
+                            if (tapToMoveEnabled && startSq != null) {
+                                val pm = preMove
+                                if (pm != null && (startSq == pm.from || startSq == pm.to)) {
+                                    onSetPreMove(null)
+                                    selected = null
+                                    return@awaitEachGesture
+                                }
+                                val curSel = selected
+                                if (curSel == null) {
+                                    val p = position[startSq]
+                                    selected = if (p != 0 && (p > 0) == preMoveIsWhite) startSq else null
+                                } else if (startSq != curSel) {
+                                    onSetPreMove(PreMoveSpec(curSel, startSq, Piece.QUEEN))
+                                    selected = null
+                                } else {
+                                    selected = null
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
                         val canLift = dragAndDropEnabled && startSq != null && legal.any { it.from == startSq }
                         var dragging = false
                         var endPos = down.position
@@ -530,13 +621,13 @@ fun InteractiveBoard(
             val sel = selected
             if (sel != null && enabled && legalHintsEnabled) {
                 val dests = legal.filter { it.from == sel }.map { it.to }.distinct()
-                val hintColor = NfColors.ElectricPurple.copy(alpha = 0.75f)
+                val hintColor = theme.legalHintColor
                 translate(framePad, framePad) {
                     for (d in dests) {
                         val center = squareCenter(d, flipped, sqSize)
                         val isCap = position[d] != 0 || (abs(position[sel]) == Piece.PAWN && d == position.ep)
                         when {
-                            isCap -> drawCircle(hintColor, radius = sqSize * 0.42f, center = center, style = Stroke(width = sqSize * 0.09f))
+                            isCap && showCaptureIndicators -> drawCircle(hintColor, radius = sqSize * 0.42f, center = center, style = Stroke(width = sqSize * 0.09f))
                             legalIndicatorStyle == LegalIndicatorStyle.RINGS -> drawCircle(hintColor, radius = sqSize * 0.22f, center = center, style = Stroke(width = sqSize * 0.06f))
                             legalIndicatorStyle == LegalIndicatorStyle.GLOW -> drawCircle(
                                 brush = Brush.radialGradient(listOf(hintColor, Color.Transparent), center, sqSize * 0.32f),
@@ -607,9 +698,9 @@ private fun squareCenter(s: Int, flipped: Boolean, sqSize: Float): Offset {
     return Offset(o.x + sqSize / 2f, o.y + sqSize / 2f)
 }
 
-private fun DrawScope.drawPiece(painter: Painter?, origin: Offset, sqSize: Float, alpha: Float = 1f) {
+private fun DrawScope.drawPiece(painter: Painter?, origin: Offset, sqSize: Float, alpha: Float = 1f, pieceScale: Float = 0.86f) {
     painter ?: return
-    val pad = sqSize * 0.04f
+    val pad = sqSize * ((1f - pieceScale.coerceIn(0.72f, 0.98f)) / 2f)
     translate(origin.x + pad, origin.y + pad) {
         with(painter) {
             draw(Size(sqSize - pad * 2f, sqSize - pad * 2f), alpha = alpha)

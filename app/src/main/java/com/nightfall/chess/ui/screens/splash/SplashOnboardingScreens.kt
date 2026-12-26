@@ -90,9 +90,9 @@ fun SplashScreen(onFinished: () -> Unit) {
                 modifier = Modifier.size(116.dp).clip(RoundedCornerShape(26.dp)).border(2.dp, NfColors.ElectricPurple.copy(alpha = 0.7f), RoundedCornerShape(26.dp)),
             )
             Spacer(Modifier.height(20.dp))
-            Text("NIGHTFALL CHESS · 3.0.0 ULTIMATE EDITION", style = nfDisplay(22, NfColors.TextPrimary, FontWeight.ExtraBold))
+            Text("NIGHTFALL CHESS · 4.0.0", style = nfDisplay(22, NfColors.TextPrimary, FontWeight.ExtraBold))
             Spacer(Modifier.height(6.dp))
-            Text("Your Chess. Your Rules. · 100% Offline", style = nfBody(12, FontWeight.Bold, NfColors.Lavender))
+            Text("Play Offline · Think Deeper · Compete Locally", style = nfBody(12, FontWeight.Bold, NfColors.Lavender))
         }
     }
 }

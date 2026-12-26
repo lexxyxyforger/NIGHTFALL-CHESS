@@ -101,6 +101,15 @@ data class NfPalette(
                 arrowBest = Color(0xCC6D4AE0),
                 arrowThreat = Color(0xCCB45309),
             )
+
+        val Amoled =
+            Dark.copy(
+                obsidian = Color.Black,
+                charcoal = Color(0xFF06060A),
+                surface = Color(0xFF0E0E16),
+                surfaceHigh = Color(0xFF171722),
+                border = Color(0xFF28283B),
+            )
     }
 }
 
@@ -110,6 +119,9 @@ data class NfPalette(
  */
 object NfColors {
     var palette: NfPalette = NfPalette.Dark
+    var boldBody: Boolean = false
+    var roundedCards: Boolean = true
+    var hapticUi: Boolean = true
 
     val Obsidian: Color get() = palette.obsidian
     val Charcoal: Color get() = palette.charcoal
@@ -154,8 +166,13 @@ val BodyFont =
 fun nfDisplay(size: Int, color: Color = NfColors.TextPrimary, weight: FontWeight = FontWeight.Bold): TextStyle =
     TextStyle(fontFamily = DisplayFont, fontWeight = weight, fontSize = size.sp, color = color, letterSpacing = (-0.3).sp)
 
-fun nfBody(size: Int, weight: FontWeight = FontWeight.Normal, color: Color = NfColors.TextPrimary): TextStyle =
-    TextStyle(fontFamily = BodyFont, fontWeight = weight, fontSize = size.sp, color = color, lineHeight = (size * 1.35f).sp)
+fun nfBody(size: Int, weight: FontWeight = FontWeight.Normal, color: Color = NfColors.TextPrimary): TextStyle {
+    val effWeight =
+        if (NfColors.boldBody && weight == FontWeight.Normal) FontWeight.SemiBold
+        else if (NfColors.boldBody && weight == FontWeight.Medium) FontWeight.Bold
+        else weight
+    return TextStyle(fontFamily = BodyFont, fontWeight = effWeight, fontSize = size.sp, color = color, lineHeight = (size * 1.35f).sp)
+}
 
 private fun NfPalette.highContrastDark(): NfPalette =
     copy(
@@ -200,6 +217,7 @@ fun resolvePalette(settings: UserSettings): NfPalette {
         when (settings.themeMode) {
             ThemeMode.LIGHT -> NfPalette.Light
             ThemeMode.DARK -> NfPalette.Dark
+            ThemeMode.AMOLED -> NfPalette.Amoled
             ThemeMode.SYSTEM -> if (isSystemInDarkTheme()) NfPalette.Dark else NfPalette.Light
         }
     val high =
@@ -238,17 +256,33 @@ fun NightfallTheme(
     val palette = resolvePalette(settings)
     val isDark = palette.obsidian.luminance() < 0.5f
     NfColors.palette = palette
+    NfColors.boldBody = settings.boldText
+    NfColors.roundedCards = settings.roundedCards
+    NfColors.hapticUi = settings.hapticFeedback && settings.hapticUiFeedback
 
     val density = LocalDensity.current
     val fontScale =
         density.fontScale *
-            when {
-                settings.largeText -> 1.18f
-                else -> 1f
-            }
-    val densityScale = if (settings.uiDensity == UiDensity.COMPACT) 0.9f else 1f
+            settings.fontScaleMultiplier *
+            (if (settings.largeText) 1.15f else 1f)
+    val densityScale =
+        when (settings.uiDensity) {
+            UiDensity.COMFORTABLE -> 1.04f
+            UiDensity.STANDARD -> 1.0f
+            UiDensity.COMPACT -> 0.90f
+        }
 
-    key(settings.themeMode, settings.highContrast, settings.largeText, settings.uiDensity, settings.accentColorHex) {
+    key(
+        settings.themeMode,
+        settings.backgroundStyle,
+        settings.highContrast,
+        settings.largeText,
+        settings.fontScaleMultiplier,
+        settings.boldText,
+        settings.roundedCards,
+        settings.uiDensity,
+        settings.accentColorHex,
+    ) {
         CompositionLocalProvider(
             LocalDensity provides Density(density.density * densityScale, fontScale),
             LocalNightfallBackground provides settings.backgroundBrush(),
@@ -313,6 +347,10 @@ fun UserSettings.backgroundBrush(): Brush {
         BackgroundStyle.GRADIENT ->
             Brush.verticalGradient(
                 listOf(base, NfColors.Charcoal, NfColors.DeepViolet.copy(alpha = 0.35f)),
+            )
+        BackgroundStyle.ACCENT_WASH ->
+            Brush.verticalGradient(
+                listOf(base, NfColors.ElectricPurple.copy(alpha = 0.18f), NfColors.Charcoal),
             )
         BackgroundStyle.SOLID -> Brush.linearGradient(listOf(base, base))
     }

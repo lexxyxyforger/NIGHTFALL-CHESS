@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -126,10 +127,11 @@ fun OpeningExplorerScreen(
             onBack = onBack,
         )
 
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NightfallPill("ECO Explorer", tab == 0, { tab = 0 }, Modifier.weight(1f))
-            NightfallPill("Move Tree", tab == 1, { tab = 1 }, Modifier.weight(1f))
-            NightfallPill("Trap Trainer", tab == 2, { tab = 2 }, Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            NightfallPill("ECO", tab == 0, { tab = 0 }, Modifier.weight(1f))
+            NightfallPill("Tree", tab == 1, { tab = 1 }, Modifier.weight(1f))
+            NightfallPill("Traps", tab == 2, { tab = 2 }, Modifier.weight(1f))
+            NightfallPill("Repertoire", tab == 3, { tab = 3 }, Modifier.weight(1f))
         }
 
         if (tab == 0) {
@@ -213,7 +215,7 @@ fun OpeningExplorerScreen(
                     }
                 }
             }
-        } else {
+        } else if (tab == 2) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -224,6 +226,49 @@ fun OpeningExplorerScreen(
                         Text(trap.opening, style = nfBody(12, FontWeight.Bold, NfColors.ElectricPurple))
                         Spacer(Modifier.height(4.dp))
                         Text(trap.explanation, style = nfBody(12, color = NfColors.TextSecondary))
+                    }
+                }
+            }
+        } else {
+            val savedLines by repo.observeRepertoire().collectAsState(initial = emptyList())
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (savedLines.isEmpty()) {
+                    item {
+                        NightfallCard {
+                            Text("Custom Opening Repertoire", style = nfDisplay(16))
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Save custom White or Black lines directly from the Analysis Board using 'Save Repertoire' to drill them offline.",
+                                style = nfBody(13, color = NfColors.TextSecondary),
+                            )
+                        }
+                    }
+                } else {
+                    items(savedLines, key = { it.id }) { line ->
+                        NightfallCard(highlighted = true) {
+                            Text("${line.title} (${if (line.sideIsWhite) "White" else "Black"})", style = nfDisplay(14))
+                            if (line.eco.isNotBlank()) {
+                                Text("ECO ${line.eco}", style = nfBody(11, FontWeight.Bold, NfColors.ElectricPurple))
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                NightfallPrimaryButton(
+                                    text = "Practice Line",
+                                    onClick = { onPracticeOpening(line.fen) },
+                                    modifier = Modifier.weight(1.3f),
+                                    height = 40.dp,
+                                )
+                                NightfallSecondaryButton(
+                                    text = "Delete",
+                                    onClick = { scope.launch { repo.deleteRepertoireLine(line.id) } },
+                                    modifier = Modifier.weight(0.7f),
+                                    height = 40.dp,
+                                )
+                            }
+                        }
                     }
                 }
             }

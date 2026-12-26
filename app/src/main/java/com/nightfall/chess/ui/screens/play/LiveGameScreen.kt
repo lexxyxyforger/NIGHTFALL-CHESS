@@ -1,6 +1,7 @@
 package com.nightfall.chess.ui.screens.play
 
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -30,6 +31,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +57,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nightfall.chess.core.chess.ChessVariant
 import com.nightfall.chess.core.chess.Clock
 import com.nightfall.chess.core.chess.CrazyhouseState
@@ -60,30 +68,49 @@ import com.nightfall.chess.core.chess.MaterialOdds
 import com.nightfall.chess.core.chess.Move
 import com.nightfall.chess.core.chess.Piece
 import com.nightfall.chess.core.chess.Position
+import com.nightfall.chess.core.chess.PreMoveResolver
+import com.nightfall.chess.core.chess.PreMoveSpec
 import com.nightfall.chess.core.chess.VariantRules
 import com.nightfall.chess.core.customization.EmojiCatalog
 import com.nightfall.chess.core.customization.VictoryAnimationStyle
 import com.nightfall.chess.core.rating.TimeCategory
+import com.nightfall.chess.core.review.EngineLine
+import com.nightfall.chess.core.review.OpeningBook
+import com.nightfall.chess.core.settings.NotationFormatter
 import com.nightfall.chess.core.training.EndgameDrills
+import com.nightfall.chess.data.local.db.ActiveMatchEntity
 import com.nightfall.chess.data.local.db.ProfileEntity
 import com.nightfall.chess.data.local.prefs.BoardOrientation
+import com.nightfall.chess.data.local.prefs.ClockPosition
+import com.nightfall.chess.data.local.prefs.CoordinateFormat
 import com.nightfall.chess.data.local.prefs.UserSettings
 import com.nightfall.chess.data.repository.NightfallRepository
 import com.nightfall.chess.engine.BotDialogueEngine
 import com.nightfall.chess.engine.BotDialogueLine
+import com.nightfall.chess.engine.BotPersonalityEngine
 import com.nightfall.chess.engine.BotReactionEvent
 import com.nightfall.chess.engine.BotTiming
 import com.nightfall.chess.engine.StockfishEngineManager
 import com.nightfall.chess.ui.MatchLaunchConfig
+import com.nightfall.chess.ui.audio.NightfallHaptics
 import com.nightfall.chess.ui.audio.SoundEvent
 import com.nightfall.chess.ui.audio.SoundPlayer
 import com.nightfall.chess.ui.board.InteractiveBoard
+import com.nightfall.chess.ui.notifications.LocalNotificationHelper
 import com.nightfall.chess.ui.theme.BoardThemes
+import com.nightfall.chess.ui.theme.ChessBoardContainer
+import com.nightfall.chess.ui.theme.EvaluationBar
+import com.nightfall.chess.ui.theme.GameActionButton
+import com.nightfall.chess.ui.theme.IconActionButton
+import com.nightfall.chess.ui.theme.MoveHistoryPanel
 import com.nightfall.chess.ui.theme.NfColors
 import com.nightfall.chess.ui.theme.NightfallCard
+import com.nightfall.chess.ui.theme.NightfallIcons
 import com.nightfall.chess.ui.theme.NightfallPrimaryButton
 import com.nightfall.chess.ui.theme.NightfallSecondaryButton
+import com.nightfall.chess.ui.theme.NightfallTag
 import com.nightfall.chess.ui.theme.NightfallTopBar
+import com.nightfall.chess.ui.theme.PlayerInfoCard
 import com.nightfall.chess.ui.theme.nfBody
 import com.nightfall.chess.ui.theme.nfDisplay
 import com.nightfall.chess.ui.theme.nightfallBackground
@@ -128,18 +155,52 @@ fun LiveGameScreen(
     soundPlayer: SoundPlayer,
     onBack: () -> Unit,
     onReviewGame: (String) -> Unit,
+    onOpenAnalysis: (String) -> Unit = {},
+    onToggleSound: (Boolean) -> Unit = {},
+    onReturnHome: () -> Unit = onBack,
 ) {
     val scope = rememberCoroutineScope()
-    val startFen = config.customStartFen ?: Position.START_FEN
+    val resumed = config.resumeMatch
+    val startFen = resumed?.startFen?.takeIf { it.isNotBlank() } ?: config.customStartFen ?: Position.START_FEN
     val startPos = remember(startFen) { Position.fromFen(startFen) }
 
-    var positions by remember(startFen) { mutableStateOf(listOf(startPos)) }
-    var moves by remember(startFen) { mutableStateOf(listOf<Move>()) }
-    var clocksHistory by remember(startFen) { mutableStateOf(listOf<Double?>()) }
+    val restoredData =
+        remember(config) {
+            if (resumed == null || resumed.movesUciCsv.isBlank()) {
+                Triple(listOf(startPos), emptyList<Move>(), listOf(CrazyhouseState()))
+            } else {
+                val ucis = resumed.movesUciCsv.split(',').filter { it.isNotBlank() }
+                val posAcc = ArrayList<Position>(ucis.size + 1).apply { add(startPos) }
+                val moveAcc = ArrayList<Move>(ucis.size)
+                val chAcc = ArrayList<CrazyhouseState>(ucis.size + 1).apply { add(CrazyhouseState()) }
+                for (u in ucis) {
+                    val m = runCatching { Move.fromUci(u) }.getOrNull() ?: break
+                    val prev = posAcc.last()
+                    posAcc.add(VariantRules.play(prev, m, config.variant))
+                    chAcc.add(if (config.variant == ChessVariant.CRAZYHOUSE) chAcc.last().apply(prev, m) else CrazyhouseState())
+                    moveAcc.add(m)
+                }
+                Triple(posAcc.toList(), moveAcc.toList(), chAcc.toList())
+            }
+        }
+    val restoredClocks =
+        remember(config) {
+            if (resumed == null || resumed.clocksCsv.isBlank()) {
+                emptyList()
+            } else {
+                resumed.clocksCsv.split(',').map { it.toDoubleOrNull() }
+            }
+        }
 
-    var whiteClock by remember(config) { mutableDoubleStateOf(config.timePreset.baseSeconds.toDouble()) }
-    var blackClock by remember(config) { mutableDoubleStateOf(config.timePreset.baseSeconds.toDouble()) }
-    var turnDelayRemaining by remember(config) { mutableDoubleStateOf(config.timePreset.delaySeconds.toDouble()) }
+    var positions by remember(config) { mutableStateOf(restoredData.first) }
+    var moves by remember(config) { mutableStateOf(restoredData.second) }
+    var clocksHistory by remember(config) { mutableStateOf(restoredClocks) }
+    var viewPlyIndex by remember(config) { mutableStateOf<Int?>(null) }
+    var queuedPreMove by remember(config) { mutableStateOf<PreMoveSpec?>(null) }
+
+    var whiteClock by remember(config) { mutableDoubleStateOf(resumed?.whiteClockSec ?: config.timePreset.baseSeconds.toDouble()) }
+    var blackClock by remember(config) { mutableDoubleStateOf(resumed?.blackClockSec ?: config.timePreset.baseSeconds.toDouble()) }
+    var turnDelayRemaining by remember(config) { mutableDoubleStateOf(resumed?.turnDelayRemainingSec ?: config.timePreset.delaySeconds.toDouble()) }
     var flipped by remember(config, settings.boardOrientation) {
         mutableStateOf(
             when (settings.boardOrientation) {
@@ -149,14 +210,14 @@ fun LiveGameScreen(
             },
         )
     }
-    var paused by remember { mutableStateOf(false) }
+    var paused by remember(config) { mutableStateOf(resumed?.paused ?: false) }
 
-    var whiteChecksDelivered by remember(startFen) { mutableIntStateOf(0) }
-    var blackChecksDelivered by remember(startFen) { mutableIntStateOf(0) }
-    var crazyhouseHistory by remember(startFen) { mutableStateOf(listOf(CrazyhouseState())) }
+    var whiteChecksDelivered by remember(config) { mutableIntStateOf(resumed?.whiteChecksDelivered ?: 0) }
+    var blackChecksDelivered by remember(config) { mutableIntStateOf(resumed?.blackChecksDelivered ?: 0) }
+    var crazyhouseHistory by remember(config) { mutableStateOf(restoredData.third) }
     var selectedDropPiece by remember(startFen) { mutableStateOf<Int?>(null) }
     var blindfoldPeek by remember(startFen) { mutableStateOf(false) }
-    var elapsedMatchSeconds by remember(startFen) { mutableIntStateOf(0) }
+    var elapsedMatchSeconds by remember(config) { mutableIntStateOf(resumed?.elapsedMatchSeconds ?: 0) }
 
     LaunchedEffect(blindfoldPeek) {
         if (blindfoldPeek) {
@@ -184,7 +245,14 @@ fun LiveGameScreen(
     val context = LocalContext.current
     var botThinking by remember { mutableStateOf(false) }
     var confirmResign by remember { mutableStateOf(false) }
+    var confirmDraw by remember { mutableStateOf(false) }
+    var lowTimeAlertedWhite by remember(config) { mutableStateOf(false) }
+    var lowTimeAlertedBlack by remember(config) { mutableStateOf(false) }
     var engineMissingNote by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(config) {
+        soundPlayer.playGameStart(settings)
+    }
 
     var coachBanner by remember { mutableStateOf<String?>(null) }
     var botDialogue by remember { mutableStateOf<BotDialogueLine?>(null) }
@@ -280,20 +348,37 @@ fun LiveGameScreen(
                 else -> "BOT_CASUAL"
             }
         scope.launch {
-            val saved =
-                repo.recordFinishedGame(
-                    game = g,
-                    playerIsWhite = config.playerIsWhite,
-                    mode = modeTag,
-                    variantId = config.variant.id,
-                    oddsId = config.odds.id,
-                    timeCategory = config.timePreset.category,
-                    opponentRating = if (config.isTwoPlayer) null else config.bot.rating,
-                    termination = reason,
-                    durationSeconds = elapsedMatchSeconds,
-                    rated = config.rated && config.endgameDrillId == null,
+            val shouldSave = config.rated || config.tournamentId != null || config.endgameDrillId != null || settings.autoSaveGames
+            if (shouldSave) {
+                val saved =
+                    repo.recordFinishedGame(
+                        game = g,
+                        playerIsWhite = config.playerIsWhite,
+                        mode = modeTag,
+                        variantId = config.variant.id,
+                        oddsId = config.odds.id,
+                        timeCategory = config.timePreset.category,
+                        opponentRating = if (config.isTwoPlayer) null else config.bot.rating,
+                        termination = reason,
+                        durationSeconds = elapsedMatchSeconds,
+                        rated = config.rated && config.endgameDrillId == null,
+                    )
+                savedGameId = saved.id
+                if (settings.autoOpenReview && config.variant == ChessVariant.STANDARD) {
+                    onReviewGame(saved.id)
+                    return@launch
+                }
+            }
+            if (settings.notifyGameCompletion) {
+                LocalNotificationHelper.postOfflineAlert(
+                    context = context,
+                    settings = settings,
+                    categoryEnabled = settings.notifyGameCompletion,
+                    notificationId = (whiteName + blackName + moves.size).hashCode(),
+                    title = "Match Finished: $result",
+                    body = "$whiteName vs $blackName · $reason",
                 )
-            savedGameId = saved.id
+            }
             config.tournamentId?.let { tid ->
                 repo.advanceTournamentRound(tid, result)
             }
@@ -320,6 +405,7 @@ fun LiveGameScreen(
                 CrazyhouseState()
             }
         soundPlayer.play(if (m.isDrop) SoundEvent.Move else soundPlayer.eventFor(before, m), settings)
+        if (settings.hapticMoveConfirm) NightfallHaptics.pulseMoveConfirm(context, settings)
         hintMove = null
         selectedDropPiece = null
 
@@ -345,10 +431,41 @@ fun LiveGameScreen(
         crazyhouseHistory = crazyhouseHistory + nextCrazyhouse
 
         val repCount = nextPositions.count { it.zobristKey == after.zobristKey }
+        viewPlyIndex = null
         val outcome = VariantRules.checkOutcome(after, config.variant, whiteChecksDelivered, blackChecksDelivered, repCount, nextCrazyhouse)
         if (outcome != null) {
             finalizeGame(outcome.result, outcome.reason)
             return
+        }
+
+        // Persist interrupted match snapshot after every live move
+        scope.launch {
+            repo.saveActiveMatch(
+                ActiveMatchEntity(
+                    isTwoPlayer = config.isTwoPlayer,
+                    botId = config.bot.id,
+                    botRating = config.bot.rating,
+                    playerIsWhite = config.playerIsWhite,
+                    timePresetId = config.timePreset.id,
+                    rated = config.rated,
+                    variantId = config.variant.id,
+                    oddsId = config.odds.id,
+                    startFen = startFen,
+                    movesUciCsv = moves.joinToString(",") { it.uci },
+                    clocksCsv = clocksHistory.joinToString(",") { it?.let { d -> "%.2f".format(d) } ?: "" },
+                    whiteClockSec = whiteClock,
+                    blackClockSec = blackClock,
+                    turnDelayRemainingSec = turnDelayRemaining,
+                    whiteChecksDelivered = whiteChecksDelivered,
+                    blackChecksDelivered = blackChecksDelivered,
+                    elapsedMatchSeconds = elapsedMatchSeconds,
+                    paused = paused,
+                    opponentAvatarId = config.opponentAvatarId,
+                    opponentBannerId = config.opponentBannerId,
+                    tournamentId = config.tournamentId,
+                    endgameDrillId = config.endgameDrillId,
+                ),
+            )
         }
 
         val playerJustMoved = before.white == config.playerIsWhite
@@ -414,26 +531,93 @@ fun LiveGameScreen(
         }
     }
 
-    // Authoritative local clock loop
+    // Authoritative monotonic local clock loop + lifecycle persistence
+    val lifecycleOwner = LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if ((event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) && gameOverResult == null && moves.isNotEmpty()) {
+                if (!config.rated) paused = true
+                scope.launch {
+                    repo.saveActiveMatch(
+                        ActiveMatchEntity(
+                            isTwoPlayer = config.isTwoPlayer,
+                            botId = config.bot.id,
+                            botRating = config.bot.rating,
+                            playerIsWhite = config.playerIsWhite,
+                            timePresetId = config.timePreset.id,
+                            rated = config.rated,
+                            variantId = config.variant.id,
+                            oddsId = config.odds.id,
+                            startFen = startFen,
+                            movesUciCsv = moves.joinToString(",") { it.uci },
+                            clocksCsv = clocksHistory.joinToString(",") { it?.let { d -> "%.2f".format(d) } ?: "" },
+                            whiteClockSec = whiteClock,
+                            blackClockSec = blackClock,
+                            turnDelayRemainingSec = turnDelayRemaining,
+                            whiteChecksDelivered = whiteChecksDelivered,
+                            blackChecksDelivered = blackChecksDelivered,
+                            elapsedMatchSeconds = elapsedMatchSeconds,
+                            paused = paused,
+                            opponentAvatarId = config.opponentAvatarId,
+                            opponentBannerId = config.opponentBannerId,
+                            tournamentId = config.tournamentId,
+                            endgameDrillId = config.endgameDrillId,
+                        ),
+                    )
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stockfish.stopCurrent()
+        }
+    }
+
     LaunchedEffect(positions.size, gameOverResult, paused) {
         if (moves.isEmpty() || gameOverResult != null || paused) return@LaunchedEffect
-        var tickMs = 0
+        var lastElapsedMs = SystemClock.elapsedRealtime()
+        var subSecCarry = 0.0
         while (gameOverResult == null && !paused) {
             delay(100)
-            tickMs += 100
-            if (tickMs % 1000 == 0) elapsedMatchSeconds++
+            val nowMs = SystemClock.elapsedRealtime()
+            val dtSec = ((nowMs - lastElapsedMs).coerceIn(0L, 2000L)) / 1000.0
+            lastElapsedMs = nowMs
+            subSecCarry += dtSec
+            if (subSecCarry >= 1.0) {
+                val whole = subSecCarry.toInt()
+                elapsedMatchSeconds += whole
+                subSecCarry -= whole
+            }
+            var remainingDt = dtSec
             if (turnDelayRemaining > 0.0) {
-                turnDelayRemaining = (turnDelayRemaining - 0.1).coerceAtLeast(0.0)
-                continue
+                val consumed = minOf(turnDelayRemaining, remainingDt)
+                turnDelayRemaining = (turnDelayRemaining - consumed).coerceAtLeast(0.0)
+                remainingDt -= consumed
+                if (remainingDt <= 0.0) continue
             }
             if (positions.last().white) {
-                whiteClock = (whiteClock - 0.1).coerceAtLeast(0.0)
+                whiteClock = (whiteClock - remainingDt).coerceAtLeast(0.0)
+                if (settings.lowTimeWarningEnabled && !lowTimeAlertedWhite && whiteClock > 0.0 && whiteClock <= settings.lowTimeThresholdSec) {
+                    lowTimeAlertedWhite = true
+                    if (config.isTwoPlayer || config.playerIsWhite) {
+                        soundPlayer.playLowTimeWarning(settings)
+                        NightfallHaptics.pulseLowTime(context, settings)
+                    }
+                }
                 if (whiteClock <= 0.0) {
                     finalizeGame("0-1", "White flagged on time")
                     break
                 }
             } else {
-                blackClock = (blackClock - 0.1).coerceAtLeast(0.0)
+                blackClock = (blackClock - remainingDt).coerceAtLeast(0.0)
+                if (settings.lowTimeWarningEnabled && !lowTimeAlertedBlack && blackClock > 0.0 && blackClock <= settings.lowTimeThresholdSec) {
+                    lowTimeAlertedBlack = true
+                    if (config.isTwoPlayer || !config.playerIsWhite) {
+                        soundPlayer.playLowTimeWarning(settings)
+                        NightfallHaptics.pulseLowTime(context, settings)
+                    }
+                }
                 if (blackClock <= 0.0) {
                     finalizeGame("1-0", "Black flagged on time")
                     break
@@ -442,7 +626,7 @@ fun LiveGameScreen(
         }
     }
 
-    // Natural Bot Move Calculation & Timing
+    // Natural Bot Move Calculation & Personality Candidate Layer
     LaunchedEffect(positions.size, gameOverResult, paused) {
         val expectedPly = positions.size
         if (config.isTwoPlayer || gameOverResult != null || paused) return@LaunchedEffect
@@ -458,7 +642,7 @@ fun LiveGameScreen(
         val chosenMove: Move? =
             if (!standardLike || !stockfish.isAvailable()) {
                 if (!stockfish.isAvailable() && standardLike) {
-                    engineMissingNote = "Stockfish binary missing — fallback legal move heuristic active."
+                    engineMissingNote = "Stockfish binary unavailable: fallback legal move heuristic active."
                 }
                 legal.maxByOrNull { m ->
                     var score = 0
@@ -471,10 +655,12 @@ fun LiveGameScreen(
             } else {
                 val botClock = if (pos.white) whiteClock else blackClock
                 val cappedThink = config.bot.thinkMs.coerceAtMost(((botClock * 1000.0) / 4.0).toInt().coerceAtLeast(80))
-                val uci = runCatching {
-                    stockfish.botMove(pos.fen(), config.bot.skill, config.bot.limitElo, cappedThink)
-                }.getOrNull()
-                uci?.let { runCatching { Move.fromUci(it) }.getOrNull() }?.takeIf { legal.contains(it) } ?: legal.randomOrNull()
+                val candidates = runCatching {
+                    stockfish.botMoveCandidates(pos.fen(), config.bot.skill, config.bot.limitElo, cappedThink, multiPv = 3)
+                }.getOrDefault(emptyList())
+                BotPersonalityEngine.selectCandidate(pos, legal, candidates, config.bot, config.variant)
+                    ?: candidates.firstOrNull()?.move?.let { runCatching { Move.fromUci(it) }.getOrNull() }?.takeIf { legal.contains(it) }
+                    ?: legal.randomOrNull()
             }
 
         if (positions.size != expectedPly || gameOverResult != null || paused) {
@@ -500,6 +686,18 @@ fun LiveGameScreen(
         botThinking = false
         if (chosenMove != null && positions.size == expectedPly && gameOverResult == null && !paused) {
             applyMove(chosenMove)
+            val pending = queuedPreMove
+            if (pending != null && gameOverResult == null && !settings.premoveConfirmation) {
+                queuedPreMove = null
+                val postBotPos = positions.last()
+                val ch = crazyhouseHistory.lastOrNull() ?: CrazyhouseState()
+                val legalPre = PreMoveResolver.resolve(postBotPos, config.variant, pending, ch)
+                if (legalPre != null) {
+                    applyMove(legalPre)
+                }
+            }
+        } else {
+            queuedPreMove = null
         }
     }
 
@@ -522,66 +720,150 @@ fun LiveGameScreen(
         capturedSummary(if (topIsWhite) capCounts.second else capCounts.first)
     }
 
-    val listState = rememberLazyListState()
-    val sans = remember(moves) { moves.mapIndexed { i, m -> positions[i].san(m) } }
-    val moveTimes =
+    var openingBook by remember { mutableStateOf(OpeningBook.EMPTY) }
+    LaunchedEffect(Unit) { openingBook = repo.getOpeningBook() }
+    val currentOpeningLabel = remember(positions.size, openingBook) {
+        var hitLabel: String? = null
+        for (p in positions.drop(1)) {
+            val h = openingBook.lookup(p)
+            if (h != null) hitLabel = "${h.first} · ${h.second}" else break
+        }
+        hitLabel
+    }
+
+    var moveHistoryExpanded by remember { mutableStateOf(false) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
+    var showActionMoreMenu by remember { mutableStateOf(false) }
+    var liveEvalLine by remember(config) { mutableStateOf<EngineLine?>(null) }
+
+    LaunchedEffect(currentPos.fen(), gameOverResult, config.rated, settings.evalBarEnabled) {
+        if (!config.rated && settings.evalBarEnabled && settings.engineEnabled && config.variant == ChessVariant.STANDARD && stockfish.isAvailable() && gameOverResult == null) {
+            val ev = runCatching { stockfish.analyseOnce(currentPos.fen(), depth = 8, lines = 1) }.getOrNull()
+            liveEvalLine = ev?.lines?.firstOrNull()
+        }
+    }
+
+    val sans = remember(moves, settings.chessNotation) {
+        moves.mapIndexed { i, m -> NotationFormatter.formatMove(positions[i].san(m), m, settings) }
+    }
+    val moveTimeLabels =
         remember(moves, clocksHistory, config.timePreset) {
             moves.indices.map { i ->
                 val before = if (i >= 2) clocksHistory.getOrNull(i - 2) else config.timePreset.baseSeconds.toDouble()
                 val after = clocksHistory.getOrNull(i)
                 if (before != null && after != null) {
-                    (before - after + config.timePreset.incrementSeconds).coerceAtLeast(0.0)
+                    Clock.spent((before - after + config.timePreset.incrementSeconds).coerceAtLeast(0.0))
                 } else {
                     null
                 }
             }
         }
-    LaunchedEffect(sans.size) { if (sans.isNotEmpty()) listState.animateScrollToItem(sans.lastIndex) }
 
+    val activeViewPly = viewPlyIndex?.coerceIn(0, positions.lastIndex) ?: positions.lastIndex
+    val inspectingHistory = activeViewPly != positions.lastIndex
+    val displayedPos = positions[activeViewPly]
+    val displayedLastMove = if (activeViewPly == 0) null else moves.getOrNull(activeViewPly - 1)
+
+    val whiteInCheck = currentPos.kingSquare(true) >= 0 && currentPos.white && currentPos.inCheck()
+    val blackInCheck = currentPos.kingSquare(false) >= 0 && !currentPos.white && currentPos.inCheck()
+    val playerEloDelta = rankedSummary?.update?.delta
+    val topDelta = if (topIsWhite == config.playerIsWhite && !config.isTwoPlayer) playerEloDelta else null
+    val bottomDelta = if (topIsWhite != config.playerIsWhite && !config.isTwoPlayer) playerEloDelta else null
+    val topAvatar = when {
+        config.isTwoPlayer -> profile?.avatarKey ?: "knight_violet"
+        topIsWhite == config.playerIsWhite -> profile?.avatarKey ?: "knight_violet"
+        else -> config.opponentAvatarId ?: "tactician_emerald"
+    }
+    val bottomAvatar = when {
+        config.isTwoPlayer -> profile?.avatarKey ?: "knight_violet"
+        topIsWhite != config.playerIsWhite -> profile?.avatarKey ?: "knight_violet"
+        else -> config.opponentAvatarId ?: "tactician_emerald"
+    }
+
+    val statusText = when {
+        gameOverResult != null -> "$gameOverResult · ${gameOverReason ?: "Complete"}"
+        paused -> "Paused"
+        currentPos.inCheck() -> if (currentPos.white) "White in Check" else "Black in Check"
+        botThinking -> "${config.bot.name} Thinking…"
+        currentPos.white -> "White to Move"
+        else -> "Black to Move"
+    }
     val subtitleParts = buildList {
         add(config.timePreset.label)
+        add(if (config.isTwoPlayer) "Pass & Play" else if (config.rated) "Ranked" else "Casual")
         if (config.variant != ChessVariant.STANDARD) add(config.variant.title)
-        if (config.odds != MaterialOdds.NONE) add(config.odds.title)
-        if (config.rated) add("Ranked") else if (!config.isTwoPlayer) add("Casual")
+        add(statusText)
     }.joinToString(" · ")
 
     Column(Modifier.fillMaxSize().nightfallBackground()) {
         NightfallTopBar(
-            title = if (config.isTwoPlayer) "Pass & Play" else "vs ${config.bot.name}",
+            title = if (config.isTwoPlayer) "Pass & Play Match" else "vs ${config.bot.name}",
             subtitle = subtitleParts,
             onBack = onBack,
-        )
-
-        LazyRow(
-            state = listState,
-            modifier = Modifier.fillMaxWidth().background(NfColors.Charcoal).padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (sans.isEmpty()) {
-                item { Text("White to move · \"${config.bot.introduction}\"", style = nfBody(12, color = NfColors.TextMuted), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            } else {
-                itemsIndexed(sans) { idx, san ->
-                    val prefix = if (idx % 2 == 0) "${idx / 2 + 1}." else ""
-                    val isLast = idx == sans.lastIndex
-                    Column(
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (isLast) NfColors.ElectricPurple.copy(alpha = 0.18f) else Color.Transparent)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = "$prefix$san",
-                            style = nfBody(13, if (isLast) FontWeight.Bold else FontWeight.Normal, if (isLast) NfColors.ElectricPurple else NfColors.TextSecondary),
+            actions = {
+                NightfallTag(
+                    text = if (config.rated) "RANKED" else if (config.isTwoPlayer) "2P LOCAL" else "CASUAL",
+                    color = if (config.rated) NfColors.Amber else NfColors.Emerald,
+                )
+                IconButton(onClick = { onToggleSound(settings.playSounds) }) {
+                    Icon(
+                        imageVector = if (settings.playSounds) NightfallIcons.App.SoundOn else NightfallIcons.App.SoundOff,
+                        contentDescription = if (settings.playSounds) "Mute sound" else "Enable sound",
+                        tint = if (settings.playSounds) NfColors.TextPrimary else NfColors.TextMuted,
+                    )
+                }
+                Box {
+                    IconButton(onClick = { showHeaderMenu = true }) {
+                        Icon(NightfallIcons.Gameplay.More, contentDescription = "Match options", tint = NfColors.TextPrimary)
+                    }
+                    DropdownMenu(expanded = showHeaderMenu, onDismissRequest = { showHeaderMenu = false }, containerColor = NfColors.Charcoal) {
+                        DropdownMenuItem(
+                            text = { Text(if (moveHistoryExpanded) "Compact Move List" else "Expand Move List", style = nfBody(13)) },
+                            onClick = { moveHistoryExpanded = !moveHistoryExpanded; showHeaderMenu = false },
                         )
-                        if (settings.showMoveTimes) {
-                            moveTimes.getOrNull(idx)?.let { spent ->
-                                Text(Clock.spent(spent), style = nfBody(9, color = NfColors.TextMuted))
-                            }
+                        DropdownMenuItem(
+                            text = { Text("Copy Current FEN", style = nfBody(13)) },
+                            onClick = {
+                                clipboard.setText(AnnotatedString(displayedPos.fen()))
+                                coachBanner = "FEN copied to clipboard."
+                                showHeaderMenu = false
+                            },
+                        )
+                        if (!config.rated || gameOverResult != null) {
+                            DropdownMenuItem(
+                                text = { Text("Open Analysis Board", style = nfBody(13)) },
+                                onClick = { showHeaderMenu = false; onOpenAnalysis(displayedPos.fen()) },
+                            )
+                        }
+                        finishedPgn?.let { pgnText ->
+                            DropdownMenuItem(
+                                text = { Text("Copy Game PGN", style = nfBody(13)) },
+                                onClick = { clipboard.setText(AnnotatedString(pgnText)); showHeaderMenu = false },
+                            )
                         }
                     }
                 }
-            }
+            },
+        )
+
+        if (settings.showMoveHistory) {
+            MoveHistoryPanel(
+                sans = sans,
+                moveTimes = moveTimeLabels,
+                activePly = activeViewPly,
+                openingLabel = currentOpeningLabel,
+                expanded = moveHistoryExpanded,
+                showMoveTimes = settings.showMoveTimes,
+                onSelectPly = { targetPly -> viewPlyIndex = if (targetPly >= positions.lastIndex) null else targetPly },
+                onFirst = { viewPlyIndex = 0 },
+                onPrev = { viewPlyIndex = (activeViewPly - 1).coerceAtLeast(0) },
+                onNext = {
+                    val next = (activeViewPly + 1).coerceAtMost(positions.lastIndex)
+                    viewPlyIndex = if (next >= positions.lastIndex) null else next
+                },
+                onLast = { viewPlyIndex = null },
+                onToggleExpanded = { moveHistoryExpanded = !moveHistoryExpanded },
+            )
         }
 
         coachBanner?.let { note ->
@@ -600,7 +882,7 @@ fun LiveGameScreen(
 
         if (config.variant == ChessVariant.THREE_CHECK) {
             Text(
-                "Checks delivered — White: $whiteChecksDelivered/3 · Black: $blackChecksDelivered/3",
+                "Checks delivered: White $whiteChecksDelivered/3 · Black $blackChecksDelivered/3",
                 style = nfBody(12, FontWeight.Bold, NfColors.Cyan),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
@@ -642,15 +924,21 @@ fun LiveGameScreen(
 
         Box(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {
-                PlayerClockRow(
+                PlayerInfoCard(
                     name = topName,
-                    elo = topElo,
-                    materialLead = topLead,
-                    capturedGlyphs = topCapturedText,
+                    rating = topElo,
+                    ratingDelta = topDelta,
+                    materialLead = if (settings.showMaterialAdvantage) topLead else 0,
+                    capturedGlyphs = if (settings.showCapturedPieces) topCapturedText else "",
                     seconds = topClock,
                     active = topTurn,
                     thinking = botThinking && !config.isTwoPlayer && topTurn,
-                    avatarId = if (!config.isTwoPlayer && config.playerIsWhite) config.opponentAvatarId else null,
+                    inCheck = gameOverResult == null && if (topIsWhite) whiteInCheck else blackInCheck,
+                    avatarId = topAvatar,
+                    showClock = settings.showOpponentClock,
+                    clockFontScale = settings.clockFontScale,
+                    lowTimeThreshold = if (settings.lowTimeWarningEnabled) settings.lowTimeThresholdSec.toDouble() else -1.0,
+                    compactRow = settings.clockPosition == ClockPosition.COMPACT_STRIP,
                 )
 
                 botDialogue?.let { line ->
@@ -670,37 +958,104 @@ fun LiveGameScreen(
                     }
                 }
 
-                InteractiveBoard(
-                    position = currentPos,
-                    flipped = flipped,
-                    last = moves.lastOrNull(),
-                    arrows = hintMove?.let { listOf(it) } ?: emptyList(),
-                    theme = BoardThemes.boardById(settings.boardThemeId, settings.colorblindBoard, settings.customBoardLightHex, settings.customBoardDarkHex),
-                    pieceSet = BoardThemes.pieceSetById(settings.pieceSetId),
-                    variant = config.variant,
-                    enabled = isPlayerTurn && gameOverResult == null && !botThinking && !paused,
-                    showCoordinates = settings.showCoordinates,
-                    coordinateStyle = settings.coordinateStyle,
-                    legalIndicatorStyle = settings.legalIndicatorStyle,
-                    animePieceThemeId = settings.animePieceThemeId,
-                    highlightLast = settings.highlightLastMove,
-                    animationSpeed = settings.animationSpeed,
-                    reducedMotion = settings.reduceMotion,
-                    dragAndDropEnabled = settings.dragAndDrop,
-                    tapToMoveEnabled = settings.tapToMove,
-                    legalHintsEnabled = settings.showLegalHints,
-                    moveConfirmation = settings.moveConfirmation,
-                    hapticFeedback = settings.hapticFeedback,
-                    autoQueen = settings.autoQueen,
-                    showLabels = settings.showBoardLabels,
-                    hidePieces = config.variant == ChessVariant.BLINDFOLD && !blindfoldPeek && gameOverResult == null,
-                    extraDropMoves = legalDropMoves,
-                    selectedDropPiece = selectedDropPiece,
-                    onClearDrop = { selectedDropPiece = null },
-                    onMove = { applyMove(it) },
-                )
+                if (inspectingHistory) {
+                    Text(
+                        "Inspecting ply $activeViewPly/${positions.lastIndex} · Tap ▶| above to return live",
+                        style = nfBody(11, FontWeight.Bold, NfColors.Amber),
+                        modifier = Modifier.fillMaxWidth().clickable { viewPlyIndex = null }.padding(vertical = 2.dp),
+                    )
+                } else if (queuedPreMove != null) {
+                    val pm = queuedPreMove!!
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (settings.premoveConfirmation) "Pre-move staged · Confirm or tap to cancel"
+                            else "Pre-move queued · Tap highlighted square to cancel",
+                            style = nfBody(11, FontWeight.Bold, NfColors.Amber),
+                        )
+                        if (settings.premoveConfirmation && !botThinking && isPlayerTurn && gameOverResult == null) {
+                            GameActionButton(
+                                icon = NightfallIcons.Analysis.ForcedMove,
+                                label = "Confirm",
+                                onClick = {
+                                    val ch = crazyhouseHistory.lastOrNull() ?: CrazyhouseState()
+                                    val legalPre = PreMoveResolver.resolve(currentPos, config.variant, pm, ch)
+                                    queuedPreMove = null
+                                    if (legalPre != null) applyMove(legalPre)
+                                },
+                            )
+                        }
+                    }
+                }
 
-                PlayerClockRow(bottomName, bottomElo, bottomLead, bottomCapturedText, bottomClock, bottomTurn, false)
+                ChessBoardContainer(
+                    topBar = if (!config.rated && settings.evalBarEnabled && config.variant == ChessVariant.STANDARD && liveEvalLine != null) {
+                        { EvaluationBar(eval = liveEvalLine, flipped = flipped) }
+                    } else null,
+                ) {
+                    InteractiveBoard(
+                        position = displayedPos,
+                        flipped = flipped,
+                        last = displayedLastMove,
+                        arrows = if (!inspectingHistory && settings.showEngineArrows) (hintMove?.let { listOf(it) } ?: emptyList()) else emptyList(),
+                        theme = BoardThemes.boardById(settings.boardThemeId, settings.colorblindBoard, settings.customBoardLightHex, settings.customBoardDarkHex),
+                        pieceSet = BoardThemes.pieceSetById(settings.pieceSetId),
+                        variant = config.variant,
+                        enabled = !inspectingHistory && isPlayerTurn && gameOverResult == null && !botThinking && !paused,
+                        showCoordinates = settings.showCoordinates,
+                        coordinateStyle = settings.coordinateStyle,
+                        legalIndicatorStyle = settings.legalIndicatorStyle,
+                        animePieceThemeId = settings.animePieceThemeId,
+                        highlightLast = settings.highlightLastMove,
+                        highlightCheckSquare = settings.highlightCheckSquare,
+                        showCaptureIndicators = settings.showCaptureIndicators,
+                        pieceScale = settings.pieceScale,
+                        largerCoordinates = settings.largerBoardCoordinates,
+                        uppercaseCoordinates = settings.coordinateFormat == CoordinateFormat.UPPERCASE,
+                        talkBackEnabled = settings.talkBackSquareLabels && settings.screenReaderHints,
+                        animationSpeed = settings.animationSpeed,
+                        reducedMotion = settings.reduceMotion,
+                        dragAndDropEnabled = settings.dragAndDrop,
+                        tapToMoveEnabled = settings.tapToMove,
+                        legalHintsEnabled = settings.showLegalHints,
+                        moveConfirmation = settings.moveConfirmation,
+                        hapticFeedback = settings.hapticFeedback,
+                        autoQueen = settings.autoQueen,
+                        showLabels = settings.showBoardLabels,
+                        hidePieces = config.variant == ChessVariant.BLINDFOLD && !blindfoldPeek && gameOverResult == null,
+                        extraDropMoves = legalDropMoves,
+                        selectedDropPiece = selectedDropPiece,
+                        onClearDrop = { selectedDropPiece = null },
+                        allowPreMove = settings.enablePremoves && !config.isTwoPlayer && gameOverResult == null && !paused && !inspectingHistory && config.variant == ChessVariant.STANDARD,
+                        preMoveIsWhite = config.playerIsWhite,
+                        preMove = queuedPreMove,
+                        onSetPreMove = { queuedPreMove = it },
+                        onMove = {
+                            queuedPreMove = null
+                            applyMove(it)
+                        },
+                    )
+                }
+
+                PlayerInfoCard(
+                    name = bottomName,
+                    rating = bottomElo,
+                    ratingDelta = bottomDelta,
+                    materialLead = if (settings.showMaterialAdvantage) bottomLead else 0,
+                    capturedGlyphs = if (settings.showCapturedPieces) bottomCapturedText else "",
+                    seconds = bottomClock,
+                    active = bottomTurn,
+                    thinking = false,
+                    inCheck = gameOverResult == null && if (topIsWhite) blackInCheck else whiteInCheck,
+                    avatarId = bottomAvatar,
+                    showClock = true,
+                    clockFontScale = if (settings.clockPosition == ClockPosition.LARGE_PROMINENT) (settings.clockFontScale * 1.15f) else settings.clockFontScale,
+                    lowTimeThreshold = if (settings.lowTimeWarningEnabled) settings.lowTimeThresholdSec.toDouble() else -1.0,
+                    compactRow = settings.clockPosition == ClockPosition.COMPACT_STRIP,
+                )
             }
 
             activeReactionGlyph?.let { glyph ->
@@ -738,20 +1093,38 @@ fun LiveGameScreen(
 
         AnimatedVisibility(
             visible = gameOverResult != null,
-            enter = fadeIn() + scaleIn(initialScale = 0.94f),
+            enter = if (settings.boardEffectsEnabled && !settings.reduceMotion) (fadeIn() + scaleIn(initialScale = 0.94f)) else fadeIn(),
         ) {
+            val outcomeHeadline = when {
+                gameOverResult == "1/2-1/2" -> "Match Drawn"
+                config.isTwoPlayer -> if (gameOverResult == "1-0") "White Wins" else "Black Wins"
+                (gameOverResult == "1-0" && config.playerIsWhite) || (gameOverResult == "0-1" && !config.playerIsWhite) -> "Victory"
+                else -> "Defeat"
+            }
+            val headlineColor = when (outcomeHeadline) {
+                "Victory", "White Wins", "Black Wins" -> NfColors.Emerald
+                "Match Drawn" -> NfColors.Amber
+                else -> NfColors.Crimson
+            }
             val victoryGlyph =
-                when (settings.victoryAnimation) {
+                if (!settings.boardEffectsEnabled) ""
+                else when (settings.victoryAnimation) {
                     VictoryAnimationStyle.CROWN -> "👑"
                     VictoryAnimationStyle.CONFETTI -> "🎉"
                     VictoryAnimationStyle.VIOLET_BURST -> "✨"
                     VictoryAnimationStyle.MINIMAL -> ""
                 }
             NightfallCard(Modifier.padding(horizontal = 12.dp), highlighted = true) {
-                Text("$victoryGlyph ${gameOverResult ?: ""} · ${gameOverReason ?: ""}".trim(), style = nfDisplay(17))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("$victoryGlyph $outcomeHeadline (${gameOverResult ?: ""})".trim(), style = nfDisplay(18, headlineColor))
+                        Text(gameOverReason ?: "", style = nfBody(12, FontWeight.Bold, NfColors.TextSecondary))
+                    }
+                    NightfallTag("${(moves.size + 1) / 2} moves · ${elapsedMatchSeconds / 60}m ${elapsedMatchSeconds % 60}s", NfColors.Lavender)
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "$whiteName vs $blackName · ${(moves.size + 1) / 2} moves · ${elapsedMatchSeconds / 60}m ${elapsedMatchSeconds % 60}s",
+                    "$whiteName (${whiteElo ?: "Unrated"}) vs $blackName (${blackElo ?: "Unrated"})",
                     style = nfBody(12, color = NfColors.TextSecondary),
                 )
                 rankedSummary?.let { rs ->
@@ -769,13 +1142,13 @@ fun LiveGameScreen(
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("${rs.category.label} Ranked ELO", style = nfBody(12, FontWeight.Bold, NfColors.Lavender))
-                            Text("${rs.update.oldRating} → ${rs.update.newRating} ($deltaSign)", style = nfDisplay(14, deltaCol))
+                            Text("${rs.update.oldRating} -> ${rs.update.newRating} ($deltaSign)", style = nfDisplay(14, deltaCol))
                         }
                         Text(rs.update.reason, style = nfBody(11, color = NfColors.TextSecondary))
                         rs.transition?.let { tr ->
                             val trCol = if (tr.promoted) NfColors.Amber else NfColors.Crimson
                             Text(
-                                "${if (tr.promoted) "LEAGUE PROMOTION!" else "League Demotion"} ${tr.from.emblem} ${tr.from.name} → ${tr.to.emblem} ${tr.to.name}",
+                                "${if (tr.promoted) "LEAGUE PROMOTION!" else "League Demotion"} ${tr.from.emblem} ${tr.from.name} -> ${tr.to.emblem} ${tr.to.name}",
                                 style = nfDisplay(13, trCol),
                             )
                         } ?: run {
@@ -783,20 +1156,22 @@ fun LiveGameScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     savedGameId?.let { gid ->
                         if (config.variant == ChessVariant.STANDARD) {
-                            NightfallPrimaryButton(
-                                text = "Game Review",
+                            GameActionButton(
+                                icon = NightfallIcons.Analysis.Evaluation,
+                                label = "Review",
                                 onClick = { onReviewGame(gid) },
                                 modifier = Modifier.weight(1f),
-                                height = 44.dp,
                             )
                         }
                     }
-                    NightfallSecondaryButton(
-                        text = "Rematch",
+                    GameActionButton(
+                        icon = NightfallIcons.Gameplay.Rematch,
+                        label = "Rematch",
+                        accent = NfColors.SurfaceHigh,
                         onClick = {
                             positions = listOf(startPos)
                             moves = emptyList()
@@ -818,8 +1193,16 @@ fun LiveGameScreen(
                             showPgnSheet = false
                             hintMove = null
                             coachBanner = null
+                            viewPlyIndex = null
+                            scope.launch { repo.clearActiveMatch() }
                         },
                         modifier = Modifier.weight(1f),
+                    )
+                    NightfallSecondaryButton(
+                        text = "Home",
+                        onClick = onReturnHome,
+                        modifier = Modifier.weight(0.75f),
+                        height = 44.dp,
                     )
                 }
                 finishedPgn?.let { pgnText ->
@@ -856,7 +1239,7 @@ fun LiveGameScreen(
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(110.dp)
+                                .height(100.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(NfColors.Obsidian)
                                 .border(1.dp, NfColors.Border, RoundedCornerShape(10.dp))
@@ -872,47 +1255,206 @@ fun LiveGameScreen(
         }
 
         if (gameOverResult == null) {
+            val repCount = positions.count { it.zobristKey == currentPos.zobristKey }
+            val canClaimDraw = !config.isTwoPlayer && (repCount >= 3 || currentPos.halfmove >= 100)
+            val canTakeback = !config.isTwoPlayer && !config.rated && settings.allowCasualTakebacks && moves.size >= 2 && !botThinking
             Row(
-                Modifier.fillMaxWidth().background(NfColors.Charcoal).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().background(NfColors.Charcoal).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                GameActionPill("Flip") { flipped = !flipped }
-                GameActionPill("😊") { showEmojiTray = !showEmojiTray }
-                if (config.variant == ChessVariant.BLINDFOLD) {
-                    GameActionPill(if (blindfoldPeek) "Peeking…" else "Peek") { blindfoldPeek = true }
-                }
-                if (!config.rated) {
-                    GameActionPill(if (paused) "Resume" else "Pause") { paused = !paused }
-                }
-                if (!config.rated && config.variant == ChessVariant.STANDARD) {
-                    GameActionPill("Coach Hint") {
-                        if (isPlayerTurn && stockfish.isAvailable()) {
-                            scope.launch {
-                                val hintTime = if (settings.stockfishTimeMs > 0) settings.stockfishTimeMs.coerceIn(100, 3000) else 350
-                                val uci = runCatching { stockfish.botMove(currentPos.fen(), 20, null, hintTime) }.getOrNull()
-                                val m = uci?.let { runCatching { Move.fromUci(it) }.getOrNull() }
-                                hintMove = m
-                                if (m != null) coachBanner = "Coach Suggests: ${currentPos.san(m)}"
-                            }
-                        }
-                    }
-                }
-                if (config.isTwoPlayer) {
-                    GameActionPill("Draw") { finalizeGame("1/2-1/2", "Draw by agreement") }
-                } else if (!config.rated) {
-                    GameActionPill("Undo") {
-                        if (moves.size >= 2 && !botThinking) {
+                IconActionButton(
+                    icon = NightfallIcons.Gameplay.FlipBoard,
+                    contentDescription = "Flip board",
+                    label = "Flip",
+                    onClick = { flipped = !flipped },
+                )
+                if (!config.rated && !config.isTwoPlayer && settings.allowCasualTakebacks) {
+                    IconActionButton(
+                        icon = NightfallIcons.Gameplay.Takeback,
+                        contentDescription = "Takeback last move",
+                        label = "Undo",
+                        enabled = canTakeback,
+                        onClick = {
                             positions = positions.dropLast(2)
                             moves = moves.dropLast(2)
                             clocksHistory = clocksHistory.dropLast(2)
                             if (crazyhouseHistory.size > 2) crazyhouseHistory = crazyhouseHistory.dropLast(2)
                             selectedDropPiece = null
+                            viewPlyIndex = null
+                        },
+                    )
+                }
+                IconActionButton(
+                    icon = NightfallIcons.Gameplay.Draw,
+                    contentDescription = if (canClaimDraw) "Claim draw" else "Offer draw",
+                    label = if (canClaimDraw) "Claim" else "Draw",
+                    onClick = {
+                        if (config.isTwoPlayer) {
+                            if (settings.confirmDrawOffer) confirmDraw = true
+                            else finalizeGame("1/2-1/2", "Draw by agreement")
+                        } else if (canClaimDraw) {
+                            val why = if (repCount >= 3) "Draw claimed (threefold repetition)" else "Draw claimed (50-move rule)"
+                            finalizeGame("1/2-1/2", why)
+                        } else if (moves.size < 20) {
+                            coachBanner = "Draw offer unavailable before move 10."
+                        } else if (settings.confirmDrawOffer) {
+                            confirmDraw = true
+                        } else if (stockfish.isAvailable()) {
+                            scope.launch {
+                                val eval = runCatching { stockfish.analyseOnce(currentPos.fen(), depth = 8, lines = 1) }.getOrNull()
+                                val cpWhite = eval?.lines?.firstOrNull()?.cp ?: 0
+                                val botEval = if (config.playerIsWhite) -cpWhite else cpWhite
+                                if (botEval <= 25) finalizeGame("1/2-1/2", "Draw agreed by ${config.bot.name}")
+                                else coachBanner = "${config.bot.name} declined the draw offer."
+                            }
+                        }
+                    },
+                )
+                IconActionButton(
+                    icon = NightfallIcons.Gameplay.Resign,
+                    contentDescription = "Resign match",
+                    label = "Resign",
+                    tint = NfColors.Crimson,
+                    onClick = {
+                        if (settings.confirmResignation) confirmResign = true
+                        else {
+                            val loserWhite = if (config.isTwoPlayer) currentPos.white else config.playerIsWhite
+                            finalizeGame(if (loserWhite) "0-1" else "1-0", "Resignation")
+                        }
+                    },
+                )
+                IconActionButton(
+                    icon = NightfallIcons.Gameplay.MoveHistory,
+                    contentDescription = "Toggle expanded move list",
+                    label = "Moves",
+                    active = moveHistoryExpanded,
+                    onClick = { moveHistoryExpanded = !moveHistoryExpanded },
+                )
+                if (!config.rated) {
+                    IconActionButton(
+                        icon = NightfallIcons.Analysis.Evaluation,
+                        contentDescription = "Open analysis board",
+                        label = "Analysis",
+                        onClick = { onOpenAnalysis(displayedPos.fen()) },
+                    )
+                }
+                Box {
+                    IconActionButton(
+                        icon = NightfallIcons.Gameplay.More,
+                        contentDescription = "Additional match actions",
+                        label = "More",
+                        onClick = { showActionMoreMenu = true },
+                    )
+                    DropdownMenu(expanded = showActionMoreMenu, onDismissRequest = { showActionMoreMenu = false }, containerColor = NfColors.Charcoal) {
+                        DropdownMenuItem(
+                            text = { Text("Copy FEN", style = nfBody(13)) },
+                            onClick = {
+                                clipboard.setText(AnnotatedString(displayedPos.fen()))
+                                coachBanner = "FEN copied to clipboard."
+                                showActionMoreMenu = false
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy Live PGN", style = nfBody(13)) },
+                            onClick = {
+                                val gLive = Game(linkedMapOf("White" to whiteName, "Black" to blackName), startFen, moves, clocksHistory)
+                                clipboard.setText(AnnotatedString(gLive.toPgn()))
+                                coachBanner = "PGN copied to clipboard."
+                                showActionMoreMenu = false
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Share Live PGN", style = nfBody(13)) },
+                            onClick = {
+                                val gLive = Game(linkedMapOf("White" to whiteName, "Black" to blackName), startFen, moves, clocksHistory)
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Nightfall Chess ($whiteName vs $blackName)")
+                                    putExtra(Intent.EXTRA_TEXT, gLive.toPgn())
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share PGN"))
+                                showActionMoreMenu = false
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Emote Reactions", style = nfBody(13)) },
+                            onClick = { showEmojiTray = !showEmojiTray; showActionMoreMenu = false },
+                        )
+                        if (config.variant == ChessVariant.BLINDFOLD) {
+                            DropdownMenuItem(
+                                text = { Text("Peek Blindfold Pieces", style = nfBody(13)) },
+                                onClick = { blindfoldPeek = true; showActionMoreMenu = false },
+                            )
+                        }
+                        if (!config.rated) {
+                            DropdownMenuItem(
+                                text = { Text(if (paused) "Resume Match" else "Pause Clock", style = nfBody(13)) },
+                                onClick = { paused = !paused; showActionMoreMenu = false },
+                            )
+                            if (config.variant == ChessVariant.STANDARD && stockfish.isAvailable()) {
+                                DropdownMenuItem(
+                                    text = { Text("Coach Hint", style = nfBody(13)) },
+                                    onClick = {
+                                        showActionMoreMenu = false
+                                        if (isPlayerTurn) {
+                                            scope.launch {
+                                                val hintTime = if (settings.stockfishTimeMs > 0) settings.stockfishTimeMs.coerceIn(100, 3000) else 350
+                                                val uci = runCatching { stockfish.botMove(currentPos.fen(), 20, null, hintTime) }.getOrNull()
+                                                val m = uci?.let { runCatching { Move.fromUci(it) }.getOrNull() }
+                                                hintMove = m
+                                                if (m != null) coachBanner = "Coach Suggests: ${currentPos.san(m)}"
+                                            }
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
-                GameActionPill("Resign") { confirmResign = true }
             }
         }
+    }
+
+    if (confirmDraw) {
+        AlertDialog(
+            onDismissRequest = { confirmDraw = false },
+            containerColor = NfColors.Charcoal,
+            title = { Text("Offer Draw?", style = nfDisplay(18)) },
+            text = {
+                Text(
+                    if (config.isTwoPlayer) "End this match as a draw by mutual agreement?"
+                    else "Send a draw offer to ${config.bot.name}?",
+                    style = nfBody(14, color = NfColors.TextSecondary),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDraw = false
+                    if (config.isTwoPlayer) {
+                        finalizeGame("1/2-1/2", "Draw by agreement")
+                    } else if (stockfish.isAvailable()) {
+                        scope.launch {
+                            val eval = runCatching { stockfish.analyseOnce(currentPos.fen(), depth = 8, lines = 1) }.getOrNull()
+                            val cpWhite = eval?.lines?.firstOrNull()?.cp ?: 0
+                            val botEval = if (config.playerIsWhite) -cpWhite else cpWhite
+                            if (botEval <= 25) {
+                                finalizeGame("1/2-1/2", "Draw agreed by ${config.bot.name}")
+                            } else {
+                                coachBanner = "${config.bot.name} declined the draw offer."
+                            }
+                        }
+                    }
+                }) {
+                    Text("Confirm", style = nfBody(14, FontWeight.Bold, NfColors.ElectricPurple))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDraw = false }) {
+                    Text("Cancel", style = nfBody(14, FontWeight.Bold, NfColors.TextSecondary))
+                }
+            },
+        )
     }
 
     if (confirmResign) {
@@ -936,83 +1478,5 @@ fun LiveGameScreen(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun PlayerClockRow(
-    name: String,
-    elo: Int?,
-    materialLead: Int,
-    capturedGlyphs: String,
-    seconds: Double,
-    active: Boolean,
-    thinking: Boolean,
-    avatarId: String? = null,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) NfColors.SurfaceHigh else NfColors.Charcoal)
-            .border(1.dp, if (active) NfColors.ElectricPurple else NfColors.Border, RoundedCornerShape(12.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        avatarId?.let { id ->
-            val av = com.nightfall.chess.core.customization.AvatarCatalog.byId(id)
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .border(1.5.dp, NfColors.ElectricPurple, CircleShape),
-            ) {
-                com.nightfall.chess.ui.theme.AvatarPortraitCanvas(av, Modifier.fillMaxSize())
-            }
-            Spacer(Modifier.width(10.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(name, style = nfDisplay(15), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                elo?.let {
-                    Spacer(Modifier.width(6.dp))
-                    Text("($it)", style = nfBody(12, FontWeight.Bold, NfColors.Lavender))
-                }
-                if (materialLead > 0) {
-                    Spacer(Modifier.width(6.dp))
-                    Text("+$materialLead", style = nfBody(12, FontWeight.Bold, NfColors.Emerald))
-                }
-            }
-            if (thinking) {
-                Text("Thinking…", style = nfBody(11, FontWeight.Bold, NfColors.Cyan))
-            } else if (capturedGlyphs.isNotBlank()) {
-                Text(capturedGlyphs, style = nfBody(11, color = NfColors.TextSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (active) NfColors.ElectricPurple.copy(alpha = 0.22f) else NfColors.Obsidian)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Text(
-                Clock.show(seconds),
-                style = nfDisplay(17, if (seconds < 15.0 && active) NfColors.Crimson else NfColors.TextPrimary),
-            )
-        }
-    }
-}
-
-@Composable
-private fun GameActionPill(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(NfColors.SurfaceHigh)
-            .border(1.dp, NfColors.Border, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 9.dp),
-    ) {
-        Text(label, style = nfBody(12, FontWeight.Bold, NfColors.TextPrimary))
     }
 }

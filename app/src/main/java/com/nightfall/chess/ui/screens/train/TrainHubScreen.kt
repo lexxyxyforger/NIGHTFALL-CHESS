@@ -64,6 +64,8 @@ fun TrainHubScreen(
     onLaunchCheckmateTrain: () -> Unit,
     onLaunchTacticsTrain: (String?) -> Unit,
     onStartCustomPositionMatch: (MatchLaunchConfig) -> Unit,
+    onOpenCoordinateReflex: () -> Unit = {},
+    onOpenSoloChess: () -> Unit = {},
     onBack: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -163,6 +165,26 @@ fun TrainHubScreen(
                                     height = 44.dp,
                                 )
                             }
+                        }
+                    }
+                    item {
+                        NightfallCard(highlighted = true, onClick = onOpenCoordinateReflex) {
+                            Text("Coordinate Reflex Trainer (4 Tiers)", style = nfDisplay(16, NfColors.ElectricPurple))
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Fast-tap board coordinates across Foundation, Hidden Coords, Flip Mastery & Blitz Blind modes (Best ${settings.bestReflexScore}).",
+                                style = nfBody(13, color = NfColors.TextSecondary),
+                            )
+                        }
+                    }
+                    item {
+                        NightfallCard(onClick = onOpenSoloChess) {
+                            Text("Solo Chess Elimination", style = nfDisplay(16, NfColors.Cyan))
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Capture-only elimination puzzles solved down to 1 final surviving piece (max 2 moves/piece).",
+                                style = nfBody(13, color = NfColors.TextSecondary),
+                            )
                         }
                     }
                     item {

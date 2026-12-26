@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Original Nightfall Frozen Kingdom crystalline motif (GPL-3.0) -->
+    <path
+        android:fillColor="#FF67E8F9"
+        android:pathData="M11,2H13V6.2L15.8,3.4L17.2,4.8L13,9V11H15L19.2,6.8L20.6,8.2L17.8,11H22V13H17.8L20.6,15.8L19.2,17.2L15,13H13V15L17.2,19.2L15.8,20.6L13,17.8V22H11V17.8L8.2,20.6L6.8,19.2L11,15V13H9L4.8,17.2L3.4,15.8L6.2,13H2V11H6.2L3.4,8.2L4.8,6.8L9,11H11V9L6.8,4.8L8.2,3.4L11,6.2V2Z" />
+</vector>

@@ -60,10 +60,11 @@ import com.nightfall.chess.core.rating.AchievementEngine
 import com.nightfall.chess.core.rating.ChallengeEngine
 import com.nightfall.chess.core.rating.ChallengeProgress
 import com.nightfall.chess.core.rating.GameActivity
-import com.nightfall.chess.core.rating.RankEngine
+import com.nightfall.chess.core.rating.LeagueEngine
 import com.nightfall.chess.core.rating.TimeControlPreset
 import com.nightfall.chess.core.rating.buildChallengeStats
 import com.nightfall.chess.core.training.LessonCatalog
+import com.nightfall.chess.data.local.db.ActiveMatchEntity
 import com.nightfall.chess.data.local.db.EndgameCompletionEntity
 import com.nightfall.chess.data.local.db.GameEntity
 import com.nightfall.chess.data.local.db.LessonCompletionEntity
@@ -79,6 +80,7 @@ import com.nightfall.chess.ui.theme.NfColors
 import com.nightfall.chess.ui.theme.NightfallCard
 import com.nightfall.chess.ui.theme.NightfallPill
 import com.nightfall.chess.ui.theme.NightfallPrimaryButton
+import com.nightfall.chess.ui.theme.NightfallSecondaryButton
 import com.nightfall.chess.ui.theme.NightfallTopBar
 import com.nightfall.chess.ui.theme.nfBody
 import com.nightfall.chess.ui.theme.nfDisplay
@@ -115,12 +117,17 @@ fun HomeDashboardScreen(
     onOpenGameReview: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenExperienceCenter: () -> Unit = {},
+    activeMatch: ActiveMatchEntity? = null,
+    playerCoins: Int = 0,
+    onResumeInterruptedMatch: (ActiveMatchEntity) -> Unit = {},
+    onDiscardInterruptedMatch: () -> Unit = {},
 ) {
     val p = profile ?: ProfileEntity(username = "NightfallPlayer")
     val level = AchievementEngine.levelForXp(p.xp)
     val xpProgress = AchievementEngine.levelProgress(p.xp)
-    val rapidRank = RankEngine.rankFor(p.rapidRating)
-    val rankColor = Color(rapidRank.accentHex)
+    val leagueProgress = LeagueEngine.progressFor(p.rapidRating)
+    val rapidLeague = leagueProgress.league
+    val rankColor = Color(rapidLeague.colorHex)
     val totalLessonSteps = LessonCatalog.courses.sumOf { it.steps.size }.coerceAtLeast(1)
 
     val bgDef = remember(p.profileBackgroundId) { CustomizationCatalog.backgroundById(p.profileBackgroundId) }
@@ -156,7 +163,7 @@ fun HomeDashboardScreen(
     Column(Modifier.fillMaxSize().nightfallBackground()) {
         NightfallTopBar(
             title = "NIGHTFALL CHESS",
-            subtitle = "${rapidRank.name} · Lv.$level · 100% Free & Offline",
+            subtitle = "${rapidLeague.emblem} ${rapidLeague.name} · Lv.$level · 100% Free & Offline",
             actions = {
                 IconButton(onClick = onOpenDrawer) {
                     Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = NfColors.TextPrimary)
@@ -201,7 +208,7 @@ fun HomeDashboardScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("${p.displayName} ${flairEmojis.take(3).joinToString("")}", style = nfDisplay(17, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${rapidRank.name} · Rapid ${p.rapidRating} (Local Elo)", style = nfBody(12, FontWeight.Bold, rankColor))
+                                Text("${rapidLeague.emblem} ${rapidLeague.name} · Rapid ${p.rapidRating} (Local Rating)", style = nfBody(12, FontWeight.Bold, rankColor))
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -209,7 +216,7 @@ fun HomeDashboardScreen(
                                     Spacer(Modifier.width(3.dp))
                                     Text("${p.dailyActivityStreak}d", style = nfDisplay(14, NfColors.Amber))
                                 }
-                                Text("${p.xp} XP", style = nfBody(11, FontWeight.Bold, Color.White.copy(alpha = 0.85f)))
+                                Text("${p.xp} XP · $playerCoins 🪙", style = nfBody(11, FontWeight.Bold, Color.White.copy(alpha = 0.85f)))
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -226,6 +233,36 @@ fun HomeDashboardScreen(
                             RatingStatCell("Rapid", p.rapidRating, Color.White)
                             RatingStatCell("Classical", p.classicalRating, Color.White)
                             RatingStatCell("Puzzle", p.puzzleRating, NfColors.Amber)
+                        }
+                    }
+                }
+            }
+
+            // Interrupted Match Restoration Banner (Room ActiveMatchEntity)
+            if (activeMatch != null) {
+                item {
+                    val plyCount = activeMatch.movesUciCsv.split(',').count { it.isNotBlank() }
+                    NightfallCard(highlighted = true) {
+                        Text("Interrupted Match Saved", style = nfDisplay(15, NfColors.Amber))
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "${if (activeMatch.isTwoPlayer) "Pass & Play" else "vs ${activeMatch.botId}"} · $plyCount half-moves · White ${com.nightfall.chess.core.chess.Clock.show(activeMatch.whiteClockSec)} / Black ${com.nightfall.chess.core.chess.Clock.show(activeMatch.blackClockSec)}",
+                            style = nfBody(12, color = NfColors.TextSecondary),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NightfallPrimaryButton(
+                                text = "Resume Match",
+                                onClick = { onResumeInterruptedMatch(activeMatch) },
+                                modifier = Modifier.weight(1.4f),
+                                height = 42.dp,
+                            )
+                            NightfallSecondaryButton(
+                                text = "Discard",
+                                onClick = onDiscardInterruptedMatch,
+                                modifier = Modifier.weight(0.8f),
+                                height = 42.dp,
+                            )
                         }
                     }
                 }

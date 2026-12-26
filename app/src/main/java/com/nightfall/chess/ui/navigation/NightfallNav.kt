@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalDrawerSheet
@@ -68,6 +69,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.nightfall.chess.core.rating.TimeControlPreset
+import com.nightfall.chess.core.update.UpdateChecker
 import com.nightfall.chess.engine.BotCatalog
 import com.nightfall.chess.ui.MatchLaunchConfig
 import com.nightfall.chess.ui.NightfallViewModel
@@ -89,14 +91,25 @@ import com.nightfall.chess.ui.screens.profile.LocalLeaderboardScreen
 import com.nightfall.chess.ui.screens.profile.ProfileScreen
 import com.nightfall.chess.ui.screens.puzzles.PuzzleDashboardScreen
 import com.nightfall.chess.ui.screens.puzzles.PuzzleMode
+import com.nightfall.chess.ui.screens.puzzles.SoloChessScreen
 import com.nightfall.chess.ui.screens.settings.AboutLicensesScreen
+import com.nightfall.chess.ui.screens.settings.SettingsCategoryScreen
 import com.nightfall.chess.ui.screens.settings.SettingsScreen
+import com.nightfall.chess.core.settings.SettingsCategoryId
+import com.nightfall.chess.ui.screens.events.ChessPassScreen
+import com.nightfall.chess.ui.screens.events.EventDetailScreen
+import com.nightfall.chess.ui.screens.events.EventLeaderboardScreen
+import com.nightfall.chess.ui.screens.events.RewardsInventoryScreen
 import com.nightfall.chess.ui.screens.splash.OnboardingScreen
 import com.nightfall.chess.ui.screens.splash.SplashScreen
 import com.nightfall.chess.ui.screens.tournaments.TournamentScreen
+import com.nightfall.chess.ui.screens.train.CoordinateReflexScreen
 import com.nightfall.chess.ui.screens.train.TrainHubScreen
 import com.nightfall.chess.ui.screens.training.EndgameTrainerScreen
 import com.nightfall.chess.ui.screens.training.OpeningExplorerScreen
+import com.nightfall.chess.ui.screens.update.UpdateAvailableAlertDialog
+import com.nightfall.chess.ui.screens.update.UpdateCenterScreen
+import com.nightfall.chess.ui.screens.update.UpdateCompactBanner
 import com.nightfall.chess.ui.screens.watch.CommunityScreen
 import com.nightfall.chess.ui.screens.watch.WatchScreen
 import com.nightfall.chess.ui.theme.NfColors
@@ -114,11 +127,17 @@ object Routes {
     const val RANKED = "ranked"
     const val EVENTS = "events"
     const val MATCHMAKING = "matchmaking"
+    const val EVENT_DETAIL = "event_detail/{eventId}"
+    const val CHESS_PASS = "chess_pass"
+    const val REWARDS = "rewards"
+    const val EVENT_LEADERBOARD = "event_leaderboard"
     const val PUZZLES = "puzzles"
     const val LEARN = "learn"
     const val PROFILE = "profile"
 
     const val TRAIN = "train"
+    const val COORDINATE_REFLEX = "coordinate_reflex"
+    const val SOLO_CHESS = "solo_chess"
     const val WATCH = "watch"
     const val COMMUNITY = "community"
     const val CUSTOMIZATION = "customization"
@@ -139,9 +158,13 @@ object Routes {
     const val HISTORY = "history"
     const val PGN_MANAGER = "pgn_manager"
     const val SETTINGS = "settings"
+    const val SETTINGS_CATEGORY = "settings_category/{categoryId}"
     const val ABOUT = "about"
+    const val UPDATE_CENTER = "update_center"
 
     fun gameReview(id: String) = "game_review/$id"
+    fun settingsCategory(categoryId: String) = "settings_category/$categoryId"
+    fun eventDetail(eventId: String) = "event_detail/$eventId"
 }
 
 private data class NavEntry(
@@ -164,7 +187,10 @@ private val drawerEntries =
         NavEntry(Routes.HOME, "Home Dashboard", Icons.Rounded.Home),
         NavEntry(Routes.PLAY, "Play Chess & Anime Bots", Icons.Rounded.SportsEsports),
         NavEntry(Routes.RANKED, "Ranked Arena & Daily", Icons.Rounded.EmojiEvents),
-        NavEntry(Routes.EVENTS, "Live Events (Holiday 2026/27)", Icons.Rounded.Celebration),
+        NavEntry(Routes.EVENTS, "Events (Phantom Ascension)", Icons.Rounded.Celebration),
+        NavEntry(Routes.CHESS_PASS, "Nightfall Chess Pass (100T)", Icons.Rounded.MilitaryTech),
+        NavEntry(Routes.REWARDS, "Rewards Vault & Inventory", Icons.Rounded.EmojiEvents),
+        NavEntry(Routes.EVENT_LEADERBOARD, "Event Leaderboard", Icons.Rounded.Leaderboard),
         NavEntry(Routes.LEADERBOARD, "Offline Leaderboard", Icons.Rounded.Leaderboard),
         NavEntry(Routes.PUZZLES, "Puzzles & Tactics", Icons.Rounded.Extension),
         NavEntry(Routes.LEARN, "Learn Courses", Icons.Rounded.School),
@@ -177,7 +203,8 @@ private val drawerEntries =
         NavEntry(Routes.ACHIEVEMENTS, "Achievements", Icons.Rounded.MilitaryTech),
         NavEntry(Routes.TOURNAMENTS, "Local Tournaments", Icons.Rounded.EmojiEvents),
         NavEntry(Routes.CUSTOMIZATION, "Customization & Emojis", Icons.Rounded.Palette),
-        NavEntry(Routes.EXPERIENCE_CENTER, "Experience Center (Free)", Icons.Rounded.EmojiEvents),
+        NavEntry(Routes.EXPERIENCE_CENTER, "Experience Presets", Icons.Rounded.EmojiEvents),
+        NavEntry(Routes.UPDATE_CENTER, "Update Center", Icons.Rounded.SystemUpdate),
         NavEntry(Routes.SETTINGS, "Settings", Icons.Rounded.Settings),
     )
 
@@ -186,6 +213,8 @@ fun NightfallNavHost(
     vm: NightfallViewModel,
     incomingPgn: String?,
     onClearIncomingPgn: () -> Unit,
+    openUpdateCenter: Boolean = false,
+    onClearOpenUpdateCenter: () -> Unit = {},
 ) {
     val nav = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -205,6 +234,15 @@ fun NightfallNavHost(
     val endgameCompletions by vm.endgameCompletions.collectAsState()
     val lessonCompletions by vm.lessonCompletions.collectAsState()
     val tournaments by vm.tournaments.collectAsState()
+    val activeMatch by vm.activeMatch.collectAsState()
+    val updateState by vm.updateState.collectAsState()
+
+    LaunchedEffect(openUpdateCenter) {
+        if (openUpdateCenter) {
+            onClearOpenUpdateCenter()
+            nav.navigate(Routes.UPDATE_CENTER) { launchSingleTop = true }
+        }
+    }
 
     LaunchedEffect(settings.customBotsJson) {
         if (settings.customBotsJson.isNotBlank()) {
@@ -228,7 +266,8 @@ fun NightfallNavHost(
 
     val backEntry by nav.currentBackStackEntryAsState()
     val curRoute = backEntry?.destination?.route
-    val showChrome = curRoute !in setOf(Routes.SPLASH, Routes.ONBOARDING, Routes.LIVE_GAME)
+    val showChrome = curRoute !in setOf(Routes.SPLASH, Routes.ONBOARDING, Routes.LIVE_GAME, Routes.MATCHMAKING)
+    val inEventsShell = curRoute in setOf(Routes.EVENTS, Routes.CHESS_PASS, Routes.REWARDS, Routes.EVENT_LEADERBOARD)
     val showBottomBar = curRoute in bottomTabs.map { it.route }
 
     fun navigateTop(route: String) {
@@ -241,7 +280,7 @@ fun NightfallNavHost(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = showChrome,
+        gesturesEnabled = showChrome && !inEventsShell,
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = NfColors.Charcoal,
@@ -291,14 +330,16 @@ fun NightfallNavHost(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showBottomBar) {
-                    NavigationBar(containerColor = NfColors.Charcoal, modifier = Modifier.fillMaxWidth()) {
+                    val navHeight = if (settings.compactNavigation) 62.dp else 78.dp
+                    NavigationBar(containerColor = NfColors.Charcoal, modifier = Modifier.fillMaxWidth().height(navHeight)) {
                         for (tab in bottomTabs) {
                             val selected = curRoute == tab.route
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { if (!selected) navigateTop(tab.route) },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label, style = nfBody(11)) },
+                                alwaysShowLabel = settings.showNavLabels,
+                                label = if (settings.showNavLabels) { { Text(tab.label, style = nfBody(11)) } } else null,
                                 colors =
                                     NavigationBarItemDefaults.colors(
                                         selectedIconColor = NfColors.ElectricPurple,
@@ -383,6 +424,13 @@ fun NightfallNavHost(
                             onOpenCustomization = { nav.navigate(Routes.CUSTOMIZATION) },
                             onOpenStats = { nav.navigate(Routes.STATS) },
                             onOpenAchievements = { nav.navigate(Routes.ACHIEVEMENTS) },
+                            activeMatch = activeMatch,
+                            playerCoins = settings.playerCoins,
+                            onResumeInterruptedMatch = { saved ->
+                                vm.prepareResumeMatch(saved)
+                                nav.navigate(Routes.LIVE_GAME)
+                            },
+                            onDiscardInterruptedMatch = { vm.discardInterruptedMatch() },
                             onOpenHistory = { nav.navigate(Routes.HISTORY) },
                             onOpenGameReview = { id -> nav.navigate(Routes.gameReview(id)) },
                             onOpenSettings = { nav.navigate(Routes.SETTINGS) },
@@ -423,6 +471,16 @@ fun NightfallNavHost(
                                     popUpTo(Routes.LIVE_GAME) { inclusive = true }
                                 }
                             },
+                            onOpenAnalysis = { fen ->
+                                vm.pendingAnalysisFen = fen
+                                nav.navigate(Routes.ANALYSIS)
+                            },
+                            onToggleSound = { muted ->
+                                vm.updateSettings { it.copy(playSounds = !muted) }
+                            },
+                            onReturnHome = {
+                                nav.popBackStack(Routes.HOME, inclusive = false)
+                            },
                         )
                     }
 
@@ -452,8 +510,61 @@ fun NightfallNavHost(
                     composable(Routes.EVENTS) {
                         EventsScreen(
                             vm = vm,
-                            onOpenDrawer = { scope.launch { drawerState.open() } },
+                            onNavigate = { dest -> nav.navigate(dest) { launchSingleTop = true } },
+                            onOpenEventDetail = { eid -> nav.navigate(Routes.eventDetail(eid)) },
+                            onOpenChessPass = { nav.navigate(Routes.CHESS_PASS) { launchSingleTop = true } },
+                            onOpenRewards = { nav.navigate(Routes.REWARDS) { launchSingleTop = true } },
+                            onOpenLeaderboard = { nav.navigate(Routes.EVENT_LEADERBOARD) { launchSingleTop = true } },
                             onPlayRanked = { nav.navigate(Routes.RANKED) },
+                        )
+                    }
+
+                    composable(
+                        route = Routes.EVENT_DETAIL,
+                        arguments = listOf(navArgument("eventId") { type = NavType.StringType }),
+                    ) { entry ->
+                        val eid = entry.arguments?.getString("eventId").orEmpty()
+                        EventDetailScreen(
+                            vm = vm,
+                            eventId = eid,
+                            onBack = { nav.popBackStack() },
+                            onLaunchDestination = { dest ->
+                                when (dest) {
+                                    "ranked" -> nav.navigate(Routes.RANKED)
+                                    "rush", "puzzles" -> nav.navigate(Routes.PUZZLES)
+                                    "play" -> nav.navigate(Routes.PLAY)
+                                    "analysis" -> nav.navigate(Routes.ANALYSIS)
+                                    else -> nav.popBackStack()
+                                }
+                            },
+                            onLaunchBossPhase = { bossId ->
+                                vm.launchBossMatch(bossId)
+                                nav.navigate(Routes.LIVE_GAME)
+                            },
+                        )
+                    }
+
+                    composable(Routes.CHESS_PASS) {
+                        ChessPassScreen(
+                            vm = vm,
+                            onNavigate = { dest -> nav.navigate(dest) { launchSingleTop = true } },
+                            onOpenRewards = { nav.navigate(Routes.REWARDS) { launchSingleTop = true } },
+                        )
+                    }
+
+                    composable(Routes.REWARDS) {
+                        RewardsInventoryScreen(
+                            vm = vm,
+                            onNavigate = { dest -> nav.navigate(dest) { launchSingleTop = true } },
+                            onOpenChessPass = { nav.navigate(Routes.CHESS_PASS) { launchSingleTop = true } },
+                        )
+                    }
+
+                    composable(Routes.EVENT_LEADERBOARD) {
+                        EventLeaderboardScreen(
+                            vm = vm,
+                            onNavigate = { dest -> nav.navigate(dest) { launchSingleTop = true } },
+                            onOpenChessPass = { nav.navigate(Routes.CHESS_PASS) { launchSingleTop = true } },
                         )
                     }
 
@@ -512,6 +623,29 @@ fun NightfallNavHost(
                             onStartCustomPositionMatch = { cfg ->
                                 vm.pendingMatchConfig = cfg
                                 nav.navigate(Routes.LIVE_GAME)
+                            },
+                            onOpenCoordinateReflex = { nav.navigate(Routes.COORDINATE_REFLEX) },
+                            onOpenSoloChess = { nav.navigate(Routes.SOLO_CHESS) },
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
+
+                    composable(Routes.COORDINATE_REFLEX) {
+                        CoordinateReflexScreen(
+                            settings = settings,
+                            onUpdateBestScore = { best ->
+                                vm.updateSettings { it.copy(bestReflexScore = maxOf(it.bestReflexScore, best)) }
+                            },
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
+
+                    composable(Routes.SOLO_CHESS) {
+                        SoloChessScreen(
+                            settings = settings,
+                            soundPlayer = vm.container.soundPlayer,
+                            onUpdateBestStreak = { best ->
+                                vm.updateSettings { it.copy(bestSoloChessStreak = maxOf(it.bestSoloChessStreak, best)) }
                             },
                             onBack = { nav.popBackStack() },
                         )
@@ -726,7 +860,34 @@ fun NightfallNavHost(
                             onOpenPgnManager = { nav.navigate(Routes.PGN_MANAGER) },
                             onOpenAbout = { nav.navigate(Routes.ABOUT) },
                             onNotify = { vm.showMessage(it) },
+                            onOpenCategory = { cat -> nav.navigate(Routes.settingsCategory(cat.id)) },
                             onOpenExperienceCenter = { nav.navigate(Routes.EXPERIENCE_CENTER) },
+                            onOpenUpdateCenter = { nav.navigate(Routes.UPDATE_CENTER) },
+                            updateAvailableBadge = if (updateState.hasNewerVersion) updateState.availableUpdate?.manifest?.versionName else null,
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
+
+                    composable(
+                        route = Routes.SETTINGS_CATEGORY,
+                        arguments = listOf(navArgument("categoryId") { type = NavType.StringType }),
+                    ) { entry ->
+                        val cid = entry.arguments?.getString("categoryId")
+                        val category = SettingsCategoryId.entries.firstOrNull { it.id == cid } ?: SettingsCategoryId.APPEARANCE
+                        SettingsCategoryScreen(
+                            categoryId = category,
+                            settings = settings,
+                            repo = vm.repo,
+                            stockfish = vm.container.stockfish,
+                            soundPlayer = vm.container.soundPlayer,
+                            updateState = updateState,
+                            onCheckUpdates = vm::checkForUpdatesManual,
+                            onUpdateWorkerConfig = vm::setUpdateWorkerConfig,
+                            onOpenUpdateCenter = { nav.navigate(Routes.UPDATE_CENTER) },
+                            onUpdateSettings = vm::updateSettings,
+                            onOpenPgnManager = { nav.navigate(Routes.PGN_MANAGER) },
+                            onOpenCustomization = { nav.navigate(Routes.CUSTOMIZATION) },
+                            onNotify = { vm.showMessage(it) },
                             onBack = { nav.popBackStack() },
                         )
                     }
@@ -736,13 +897,67 @@ fun NightfallNavHost(
                             settings = settings,
                             onApplyPreset = vm::updateSettings,
                             onOpenCustomize = { nav.navigate(Routes.CUSTOMIZATION) },
+                            onOpenSettings = { nav.navigate(Routes.SETTINGS) },
                             onNotify = { vm.showMessage(it) },
                             onBack = { nav.popBackStack() },
                         )
                     }
 
                     composable(Routes.ABOUT) {
-                        AboutLicensesScreen(onBack = { nav.popBackStack() })
+                        AboutLicensesScreen(
+                            onBack = { nav.popBackStack() },
+                            onOpenUpdateCenter = { nav.navigate(Routes.UPDATE_CENTER) },
+                        )
+                    }
+
+                    composable(Routes.UPDATE_CENTER) {
+                        UpdateCenterScreen(
+                            updateState = updateState,
+                            onCheckNow = vm::checkForUpdatesManual,
+                            onDownloadApk = vm::downloadUpdateApk,
+                            onInstallApk = vm::installDownloadedApk,
+                            onRemindLater = vm::remindUpdateLater,
+                            onLoadHistory = vm::loadReleaseHistory,
+                            onOpenUpdateSettings = { nav.navigate(Routes.settingsCategory(SettingsCategoryId.NOTIFICATIONS.id)) },
+                            onNotify = { vm.showMessage(it) },
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
+                }
+
+                val available = updateState.availableUpdate
+                val isPlayingProtected = curRoute in setOf(
+                    Routes.SPLASH,
+                    Routes.ONBOARDING,
+                    Routes.LIVE_GAME,
+                    Routes.MATCHMAKING,
+                    Routes.UPDATE_CENTER,
+                )
+                if (available != null && updateState.hasNewerVersion) {
+                    if (curRoute == Routes.LIVE_GAME) {
+                        Box(Modifier.align(Alignment.TopCenter)) {
+                            UpdateCompactBanner(
+                                versionName = available.manifest.versionName,
+                                onClick = { nav.navigate(Routes.UPDATE_CENTER) },
+                            )
+                        }
+                    } else if (
+                        UpdateChecker.shouldShowInAppAlert(
+                            hasUpdate = updateState.hasNewerVersion,
+                            candidateVersionCode = available.manifest.versionCode,
+                            dismissedVersionCode = settings.dismissedUpdateVersionCode,
+                            isMatchInProgress = isPlayingProtected,
+                        )
+                    ) {
+                        UpdateAvailableAlertDialog(
+                            update = available,
+                            onDownloadUpdate = {
+                                vm.downloadUpdateApk()
+                                nav.navigate(Routes.UPDATE_CENTER)
+                            },
+                            onWhatsNew = { nav.navigate(Routes.UPDATE_CENTER) },
+                            onRemindLater = { vm.remindUpdateLater(available.manifest.versionCode) },
+                        )
                     }
                 }
             }

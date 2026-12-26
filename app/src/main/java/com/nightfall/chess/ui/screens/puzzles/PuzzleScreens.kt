@@ -99,7 +99,7 @@ fun PuzzleDashboardScreen(
     val scope = rememberCoroutineScope()
     var activeMode by remember(initialMode) { mutableStateOf(initialMode) }
     var fixedPuzzle by remember { mutableStateOf<FixedPuzzleLaunch?>(null) }
-    var selectedTheme by remember { mutableStateOf("") }
+    var selectedTheme by remember(settings.preferredPuzzleTheme) { mutableStateOf(settings.preferredPuzzleTheme) }
     var tab by remember { mutableIntStateOf(0) } // 0 Modes, 1 Missed Review, 2 Custom & History
     var showCreateCustom by remember { mutableStateOf(false) }
 
@@ -247,6 +247,25 @@ fun PuzzleDashboardScreen(
                         item {
                             ModeCard("Daily Puzzle", if (dailySolved) "Solved today · Tap to replay" else "Daily offline puzzle (${LocalDate.now()})", Icons.Rounded.CalendarToday, if (dailySolved) NfColors.Emerald else NfColors.Cyan) {
                                 activeMode = PuzzleMode.DAILY
+                            }
+                        }
+                        item {
+                            val todayDate = remember { LocalDate.now() }
+                            var dailyBook by remember { mutableStateOf<PuzzleBook?>(null) }
+                            LaunchedEffect(Unit) { dailyBook = repo.getPuzzleBook() }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Daily Puzzle Calendar (Past 14 Days)", style = nfBody(12, FontWeight.Bold, NfColors.Lavender))
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (offset in 0..13) {
+                                        val d = todayDate.minusDays(offset.toLong())
+                                        val label = if (offset == 0) "Today" else "${d.month.name.take(3)} ${d.dayOfMonth}"
+                                        NightfallPill(label, offset == 0, {
+                                            val book = dailyBook ?: return@NightfallPill
+                                            val puz = book.dailyPuzzleForDay(d.toEpochDay()) ?: return@NightfallPill
+                                            fixedPuzzle = FixedPuzzleLaunch(puz, true, "Daily Archive · $d", "DAILY")
+                                        })
+                                    }
+                                }
                             }
                         }
                         item {
@@ -597,7 +616,8 @@ private fun StandardPuzzleScreen(
     var flipped by remember { mutableStateOf(false) }
 
     suspend fun loadNext() {
-        val next = if (isDaily) repo.getDailyPuzzle() else repo.pickPuzzle(profile?.puzzleRating ?: 1200, themeFilter)
+        val targetRating = ((profile?.puzzleRating ?: 1200) + settings.puzzleDifficultyOffset).coerceIn(400, 2800)
+        val next = if (isDaily) repo.getDailyPuzzle() else repo.pickPuzzle(targetRating, themeFilter)
         puzzle = next
         if (next != null && next.moves.isNotEmpty()) {
             val initPos = Position.fromFen(next.fen)
@@ -617,6 +637,12 @@ private fun StandardPuzzleScreen(
     }
 
     LaunchedEffect(isDaily, themeFilter) { loadNext() }
+    LaunchedEffect(solved, isDaily, settings.puzzleAutoAdvance) {
+        if (solved && !isDaily && settings.puzzleAutoAdvance) {
+            delay(1100L)
+            loadNext()
+        }
+    }
 
     Column(Modifier.fillMaxSize().nightfallBackground()) {
         NightfallTopBar(
@@ -647,7 +673,11 @@ private fun StandardPuzzleScreen(
 
             InteractiveBoard(
                 position = curPos,
-                flipped = flipped,
+                flipped = when (settings.trainingOrientation) {
+                    com.nightfall.chess.data.local.prefs.BoardOrientation.WHITE -> false
+                    com.nightfall.chess.data.local.prefs.BoardOrientation.BLACK -> true
+                    com.nightfall.chess.data.local.prefs.BoardOrientation.AUTO -> flipped
+                },
                 last = lastMove,
                 arrows = emptyList(),
                 theme = BoardThemes.boardById(settings.boardThemeId, settings.colorblindBoard),
@@ -667,14 +697,18 @@ private fun StandardPuzzleScreen(
                     val expected = curPuzzle.moves.getOrNull(step) ?: return@InteractiveBoard
                     val afterUser = curPos.play(move)
                     if (move == expected || afterUser.isCheckmate()) {
-                        soundPlayer.play(soundPlayer.eventFor(curPos, move), settings)
+                        if (settings.puzzleSoundEnabled) {
+                            soundPlayer.play(soundPlayer.eventFor(curPos, move), settings)
+                        }
                         hintSquare = null
                         if (step + 1 >= curPuzzle.moves.size || afterUser.isCheckmate()) {
                             pos = afterUser
                             lastMove = move
                             solved = true
-                            feedback = "Puzzle solved!"
-                            if (!scored) {
+                            feedback =
+                                if (settings.showSolutionExplanation) "Solved! Motif: ${PuzzleBook.title(curPuzzle.themes)}"
+                                else "Puzzle solved!"
+                            if (!scored && settings.saveTrainingProgress) {
                                 scored = true
                                 scope.launch {
                                     ratingDelta = repo.recordPuzzleAttempt(curPuzzle, cleanAttempt, if (isDaily) "DAILY" else "STANDARD")
@@ -691,7 +725,7 @@ private fun StandardPuzzleScreen(
                     } else {
                         cleanAttempt = false
                         feedback = "Not quite — try a different move."
-                        if (!scored) {
+                        if (!scored && settings.saveTrainingProgress) {
                             scored = true
                             scope.launch {
                                 ratingDelta = repo.recordPuzzleAttempt(curPuzzle, false, if (isDaily) "DAILY" else "STANDARD")
@@ -712,7 +746,9 @@ private fun StandardPuzzleScreen(
             Modifier.fillMaxWidth().background(NfColors.Charcoal).padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            NightfallSecondaryButton("Hint", { cleanAttempt = false; hintSquare = curPuzzle.moves.getOrNull(step)?.from }, Modifier.weight(1f), enabled = !solved)
+            if (settings.puzzleHintsEnabled) {
+                NightfallSecondaryButton("Hint", { cleanAttempt = false; hintSquare = curPuzzle.moves.getOrNull(step)?.from }, Modifier.weight(1f), enabled = !solved)
+            }
             NightfallSecondaryButton(
                 "Solution",
                 {
@@ -722,7 +758,9 @@ private fun StandardPuzzleScreen(
                         pos = curPos.play(exp)
                         lastMove = exp
                         solved = true
-                        feedback = "Solution move: ${curPos.san(exp)}"
+                        feedback =
+                            if (settings.showSolutionExplanation) "Solution: ${curPos.san(exp)} (${PuzzleBook.title(curPuzzle.themes)})"
+                            else "Solution move: ${curPos.san(exp)}"
                     }
                 },
                 Modifier.weight(1f),

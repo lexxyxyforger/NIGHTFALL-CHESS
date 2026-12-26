@@ -42,12 +42,14 @@ import androidx.compose.ui.unit.dp
 import com.nightfall.chess.core.analytics.NamedCount
 import com.nightfall.chess.core.analytics.StatsAnalytics
 import com.nightfall.chess.core.analytics.StatsDateRange
-import com.nightfall.chess.core.rating.RankEngine
+import com.nightfall.chess.core.rating.EloCalculator
+import com.nightfall.chess.core.rating.LeagueEngine
 import com.nightfall.chess.core.rating.TimeCategory
 import com.nightfall.chess.data.local.db.GameEntity
 import com.nightfall.chess.data.local.db.ProfileEntity
 import com.nightfall.chess.data.local.db.PuzzleAttemptEntity
 import com.nightfall.chess.data.local.db.RatingHistoryEntity
+import com.nightfall.chess.engine.BotCatalog
 import com.nightfall.chess.ui.theme.NfColors
 import com.nightfall.chess.ui.theme.NightfallCard
 import com.nightfall.chess.ui.theme.NightfallPill
@@ -112,6 +114,50 @@ fun FullStatisticsDashboardScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
+                val bots = remember { BotCatalog.bots.take(18) }
+                var compIdx by remember { mutableStateOf(0) }
+                val targetBot = bots[compIdx.coerceIn(0, bots.lastIndex)]
+                val expectedPct = (EloCalculator.expectedScore(curRating, targetBot.rating) * 100.0).roundToInt()
+                val h2hGames = remember(games, targetBot.name) {
+                    games.filter {
+                        val opp = if (it.playerIsWhite) it.blackName else it.whiteName
+                        opp.equals(targetBot.name, ignoreCase = true)
+                    }
+                }
+                val h2hWins = h2hGames.count { (it.result == "1-0" && it.playerIsWhite) || (it.result == "0-1" && !it.playerIsWhite) }
+                val h2hDraws = h2hGames.count { it.result == "1/2-1/2" }
+                val h2hLosses = (h2hGames.size - h2hWins - h2hDraws).coerceAtLeast(0)
+                val myLeague = LeagueEngine.leagueFor(curRating)
+                val botLeague = LeagueEngine.leagueFor(targetBot.rating)
+
+                NightfallCard(highlighted = true) {
+                    Text("Competitor Compare (Player vs AI)", style = nfDisplay(15))
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        bots.forEachIndexed { i, b ->
+                            NightfallPill("${b.name} (${b.rating})", compIdx == i, { compIdx = i })
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text(profile?.displayName ?: "You", style = nfDisplay(14, NfColors.Emerald))
+                            Text("${myLeague.emblem} $curRating Elo (${selectedCat.label})", style = nfBody(12, color = NfColors.TextSecondary))
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(targetBot.name, style = nfDisplay(14, NfColors.Lavender))
+                            Text("${botLeague.emblem} ${targetBot.rating} Elo (${targetBot.archetype.label})", style = nfBody(12, color = NfColors.TextSecondary))
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Expected Win Score: $expectedPct% · Head-to-Head Record: $h2hWins W / $h2hDraws D / $h2hLosses L (${h2hGames.size} games)",
+                        style = nfBody(12, FontWeight.Bold, NfColors.Cyan),
+                    )
+                }
+            }
+
+            item {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (r in StatsDateRange.entries) {
                         NightfallPill(r.label, selectedRange == r, { selectedRange = r })
@@ -164,7 +210,7 @@ fun FullStatisticsDashboardScreen(
             item {
                 NightfallCard(highlighted = true) {
                     Text("1. Rating Progression (${selectedCat.label})", style = nfDisplay(15))
-                    Text("Current: $curRating · ${RankEngine.rankFor(curRating).name} (local bot rating)", style = nfBody(12, color = NfColors.Lavender))
+                    Text("Current: $curRating · ${LeagueEngine.leagueFor(curRating).name} (local bot rating)", style = nfBody(12, color = NfColors.Lavender))
                     Spacer(Modifier.height(8.dp))
                     LineSeriesChart(
                         values = snap.ratingSeries.map { it.toDouble() },

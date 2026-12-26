@@ -566,7 +566,25 @@ object BotCatalog {
     val bots: List<NightfallBot>
         get() = originalBots + proStyleBots + AnimeBotPack.all + importedBots
 
-    fun botById(id: String): NightfallBot = bots.firstOrNull { it.id == id } ?: bots[2]
+    fun botById(id: String): NightfallBot {
+        bots.firstOrNull { it.id == id }?.let { return it }
+        val boss = com.nightfall.chess.core.events.PhantomEventsCatalog.events
+            .flatMap { it.bossPhases }
+            .firstOrNull { it.botId == id }
+        if (boss != null) {
+            return customBot(boss.rating).copy(
+                id = boss.botId,
+                name = boss.bossName,
+                title = boss.title,
+                archetype = BotArchetype.AGGRESSIVE,
+                accentHex = 0xFFFB923CL,
+                badgeEmoji = "🐉",
+                tagline = "Dragon's Gambit Phase ${boss.stage} Boss Guardian",
+                description = "Seasonal raid boss guardian calibrated to ${boss.rating} Elo.",
+            )
+        }
+        return bots[2]
+    }
 
     fun botsByCategory(category: BotCategory): List<NightfallBot> =
         bots.filter { it.category == category }

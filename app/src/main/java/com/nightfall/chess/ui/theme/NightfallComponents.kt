@@ -32,8 +32,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,8 +52,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -174,14 +178,25 @@ fun NightfallCard(
         animationSpec = tween(200),
         label = "cardBorder",
     )
+    val shape = RoundedCornerShape(if (NfColors.roundedCards) 16.dp else 6.dp)
+    val haptics = LocalHapticFeedback.current
     Surface(
         modifier =
             modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+                .clip(shape)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable {
+                            if (NfColors.hapticUi) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClick()
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
         color = NfColors.Surface,
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         border = BorderStroke(1.dp, border),
     ) {
         Column(Modifier.padding(16.dp), content = content)
@@ -196,12 +211,17 @@ fun NightfallPrimaryButton(
     enabled: Boolean = true,
     height: Dp = 52.dp,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(if (NfColors.roundedCards) 14.dp else 6.dp)
     Button(
-        onClick = onClick,
+        onClick = {
+            if (NfColors.hapticUi) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
         enabled = enabled,
         modifier = modifier.fillMaxWidth().heightIn(min = height),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(14.dp),
+        shape = shape,
         colors =
             ButtonDefaults.buttonColors(
                 containerColor = NfColors.ElectricPurple,
@@ -228,12 +248,17 @@ fun NightfallSecondaryButton(
     enabled: Boolean = true,
     height: Dp = 46.dp,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(if (NfColors.roundedCards) 12.dp else 6.dp)
     OutlinedButton(
-        onClick = onClick,
+        onClick = {
+            if (NfColors.hapticUi) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
         enabled = enabled,
         modifier = modifier.heightIn(min = height),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = shape,
         border = BorderStroke(1.dp, if (enabled) NfColors.BorderAccent else NfColors.Border),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = NfColors.Lavender),
     ) {
@@ -449,6 +474,69 @@ fun EmptyStateCard(
                 Spacer(Modifier.height(4.dp))
                 NightfallSecondaryButton(actionLabel, onAction)
             }
+        }
+    }
+}
+
+@Composable
+fun NightfallSectionHeader(
+    title: String,
+    subtitle: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = nfDisplay(16))
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = nfBody(11, color = NfColors.TextSecondary))
+            }
+        }
+        if (actionLabel != null && onAction != null) {
+            Text(
+                actionLabel,
+                style = nfBody(12, FontWeight.Bold, NfColors.ElectricPurple),
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun NightfallProgressBar(
+    progress: Float,
+    color: Color = NfColors.ElectricPurple,
+    modifier: Modifier = Modifier,
+) {
+    LinearProgressIndicator(
+        progress = { progress.coerceIn(0f, 1f) },
+        modifier = modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+        color = color,
+        trackColor = NfColors.SurfaceHigh,
+    )
+}
+
+@Composable
+fun NightfallLoadingState(
+    message: String = "Analyzing locally…",
+    modifier: Modifier = Modifier,
+) {
+    NightfallCard(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.5.dp,
+                color = NfColors.ElectricPurple,
+            )
+            Text(message, style = nfBody(13, FontWeight.Medium, NfColors.TextSecondary))
         }
     }
 }

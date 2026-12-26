@@ -20,8 +20,24 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LessonCompletionEntity::class,
         TournamentEntity::class,
         ChallengeClaimEntity::class,
+        ActiveMatchEntity::class,
+        RewardTransactionEntity::class,
+        GameAnalysisEntity::class,
+        RepertoireLineEntity::class,
+        SeasonEntity::class,
+        EventEntity::class,
+        EventProgressEntity::class,
+        EventObjectiveEntity::class,
+        EventRewardEntity::class,
+        ChessPassEntity::class,
+        PassTierEntity::class,
+        PassRewardEntity::class,
+        PlayerRewardEntity::class,
+        DailyChallengeEntity::class,
+        WeeklyChallengeEntity::class,
+        EventLeaderboardEntity::class,
     ],
-    version = 4,
+    version = 7,
     exportSchema = true,
 )
 abstract class NightfallDatabase : RoomDatabase() {
@@ -36,6 +52,11 @@ abstract class NightfallDatabase : RoomDatabase() {
     abstract fun lessonCompletionDao(): LessonCompletionDao
     abstract fun tournamentDao(): TournamentDao
     abstract fun challengeClaimDao(): ChallengeClaimDao
+    abstract fun activeMatchDao(): ActiveMatchDao
+    abstract fun rewardTransactionDao(): RewardTransactionDao
+    abstract fun gameAnalysisDao(): GameAnalysisDao
+    abstract fun repertoireDao(): RepertoireDao
+    abstract fun seasonPassDao(): SeasonPassDao
 
     companion object {
         @Volatile
@@ -165,6 +186,268 @@ abstract class NightfallDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS active_matches (
+                        profileId TEXT NOT NULL PRIMARY KEY,
+                        isTwoPlayer INTEGER NOT NULL,
+                        botId TEXT NOT NULL,
+                        botRating INTEGER NOT NULL,
+                        playerIsWhite INTEGER NOT NULL,
+                        timePresetId TEXT NOT NULL,
+                        rated INTEGER NOT NULL,
+                        variantId TEXT NOT NULL,
+                        oddsId TEXT NOT NULL,
+                        startFen TEXT NOT NULL,
+                        movesUciCsv TEXT NOT NULL,
+                        clocksCsv TEXT NOT NULL,
+                        whiteClockSec REAL NOT NULL,
+                        blackClockSec REAL NOT NULL,
+                        turnDelayRemainingSec REAL NOT NULL,
+                        whiteChecksDelivered INTEGER NOT NULL,
+                        blackChecksDelivered INTEGER NOT NULL,
+                        elapsedMatchSeconds INTEGER NOT NULL,
+                        paused INTEGER NOT NULL,
+                        opponentAvatarId TEXT,
+                        opponentBannerId TEXT,
+                        tournamentId TEXT,
+                        endgameDrillId TEXT,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS reward_transactions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        profileId TEXT NOT NULL,
+                        txKey TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        xpDelta INTEGER NOT NULL,
+                        coinDelta INTEGER NOT NULL,
+                        description TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_reward_transactions_profileId_txKey ON reward_transactions(profileId, txKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reward_transactions_profileId ON reward_transactions(profileId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reward_transactions_createdAt ON reward_transactions(createdAt)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS game_analyses (
+                        gameId TEXT NOT NULL PRIMARY KEY,
+                        engineVersion TEXT NOT NULL,
+                        depth INTEGER NOT NULL,
+                        openingAccuracyWhite REAL NOT NULL,
+                        middlegameAccuracyWhite REAL NOT NULL,
+                        endgameAccuracyWhite REAL NOT NULL,
+                        openingAccuracyBlack REAL NOT NULL,
+                        middlegameAccuracyBlack REAL NOT NULL,
+                        endgameAccuracyBlack REAL NOT NULL,
+                        summaryNote TEXT NOT NULL,
+                        evalJson TEXT NOT NULL,
+                        analyzedAt INTEGER NOT NULL,
+                        FOREIGN KEY(gameId) REFERENCES games(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_game_analyses_gameId ON game_analyses(gameId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_game_analyses_analyzedAt ON game_analyses(analyzedAt)")
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS repertoire_lines (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        profileId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        sideIsWhite INTEGER NOT NULL,
+                        eco TEXT NOT NULL,
+                        movesUciCsv TEXT NOT NULL,
+                        fen TEXT NOT NULL,
+                        masteredCount INTEGER NOT NULL,
+                        lastPracticedAt INTEGER NOT NULL,
+                        FOREIGN KEY(profileId) REFERENCES profiles(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_repertoire_lines_profileId ON repertoire_lines(profileId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_repertoire_lines_sideIsWhite ON repertoire_lines(sideIsWhite)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_repertoire_lines_eco ON repertoire_lines(eco)")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS seasons (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        number INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        subtitle TEXT NOT NULL,
+                        durationDays INTEGER NOT NULL,
+                        startEpochDay INTEGER NOT NULL,
+                        endEpochDay INTEGER NOT NULL,
+                        archived INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS events (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        seasonId TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        subtitle TEXT NOT NULL,
+                        themeName TEXT NOT NULL,
+                        startDayOffset INTEGER NOT NULL,
+                        endDayOffset INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_events_seasonId ON events(seasonId)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS event_progress (
+                        profileId TEXT NOT NULL,
+                        eventId TEXT NOT NULL,
+                        pointsEarned INTEGER NOT NULL,
+                        completedObjectives INTEGER NOT NULL,
+                        bossStagesDefeated INTEGER NOT NULL,
+                        completed INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(profileId, eventId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_progress_profileId ON event_progress(profileId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_progress_eventId ON event_progress(eventId)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS event_objectives (
+                        profileId TEXT NOT NULL,
+                        objectiveId TEXT NOT NULL,
+                        eventId TEXT NOT NULL,
+                        progressValue INTEGER NOT NULL,
+                        targetValue INTEGER NOT NULL,
+                        completed INTEGER NOT NULL,
+                        claimed INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(profileId, objectiveId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_objectives_profileId ON event_objectives(profileId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_objectives_eventId ON event_objectives(eventId)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS event_rewards (
+                        eventId TEXT NOT NULL,
+                        rewardId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        passXp INTEGER NOT NULL,
+                        coins INTEGER NOT NULL,
+                        PRIMARY KEY(eventId, rewardId)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS chess_passes (
+                        profileId TEXT NOT NULL,
+                        seasonId TEXT NOT NULL,
+                        totalPassXp INTEGER NOT NULL,
+                        currentTier INTEGER NOT NULL,
+                        seasonCompleted INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(profileId, seasonId)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS pass_tiers (
+                        seasonId TEXT NOT NULL,
+                        tier INTEGER NOT NULL,
+                        xpRequiredTotal INTEGER NOT NULL,
+                        rewardId TEXT NOT NULL,
+                        PRIMARY KEY(seasonId, tier)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS pass_rewards (
+                        seasonId TEXT NOT NULL,
+                        tier INTEGER NOT NULL,
+                        rewardId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        linkedAssetId TEXT NOT NULL,
+                        coinsGranted INTEGER NOT NULL,
+                        PRIMARY KEY(seasonId, tier)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS player_rewards (
+                        profileId TEXT NOT NULL,
+                        rewardId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        linkedAssetId TEXT NOT NULL,
+                        sourceLabel TEXT NOT NULL,
+                        equipped INTEGER NOT NULL,
+                        claimedAt INTEGER NOT NULL,
+                        PRIMARY KEY(profileId, rewardId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_player_rewards_profileId ON player_rewards(profileId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_player_rewards_category ON player_rewards(category)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS daily_challenges (
+                        profileId TEXT NOT NULL,
+                        utcEpochDay INTEGER NOT NULL,
+                        challengeId TEXT NOT NULL,
+                        progressValue INTEGER NOT NULL,
+                        targetValue INTEGER NOT NULL,
+                        completed INTEGER NOT NULL,
+                        claimed INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(profileId, utcEpochDay, challengeId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_daily_challenges_profileId ON daily_challenges(profileId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_daily_challenges_utcEpochDay ON daily_challenges(utcEpochDay)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS weekly_challenges (
+                        profileId TEXT NOT NULL,
+                        utcWeek INTEGER NOT NULL,
+                        challengeId TEXT NOT NULL,
+                        progressValue INTEGER NOT NULL,
+                        targetValue INTEGER NOT NULL,
+                        completed INTEGER NOT NULL,
+                        claimed INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(profileId, utcWeek, challengeId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_weekly_challenges_profileId ON weekly_challenges(profileId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_weekly_challenges_utcWeek ON weekly_challenges(utcWeek)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS event_leaderboard (
+                        profileId TEXT NOT NULL,
+                        seasonId TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        eventPoints INTEGER NOT NULL,
+                        passXp INTEGER NOT NULL,
+                        puzzleBest INTEGER NOT NULL,
+                        bestWinStreak INTEGER NOT NULL,
+                        bossStages INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(profileId, seasonId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_leaderboard_seasonId ON event_leaderboard(seasonId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_leaderboard_eventPoints ON event_leaderboard(eventPoints)")
+            }
+        }
+
         fun getInstance(context: Context): NightfallDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -172,7 +455,7 @@ abstract class NightfallDatabase : RoomDatabase() {
                     NightfallDatabase::class.java,
                     "nightfall_chess.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                     .also { instance = it }

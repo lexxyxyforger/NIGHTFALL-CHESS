@@ -45,6 +45,7 @@ import com.nightfall.chess.core.chess.Game
 import com.nightfall.chess.core.chess.Move
 import com.nightfall.chess.core.chess.Pgn
 import com.nightfall.chess.core.chess.Position
+import com.nightfall.chess.core.review.CoachPersonaCatalog
 import com.nightfall.chess.core.review.Explain
 import com.nightfall.chess.core.review.Label
 import com.nightfall.chess.core.review.OpeningBook
@@ -64,6 +65,7 @@ import com.nightfall.chess.ui.board.FenEditorDialog
 import com.nightfall.chess.ui.board.InteractiveBoard
 import com.nightfall.chess.ui.board.evalText
 import com.nightfall.chess.ui.theme.BoardThemes
+import com.nightfall.chess.ui.theme.MoveClassificationBadge
 import com.nightfall.chess.ui.theme.NfColors
 import com.nightfall.chess.ui.theme.NightfallCard
 import com.nightfall.chess.ui.theme.NightfallPill
@@ -96,12 +98,19 @@ fun AnalysisDashboardScreen(
     val annotations = remember(startFen) { mutableStateMapOf<Int, String>() }
 
     var flipped by remember { mutableStateOf(false) }
-    var engineEnabled by remember { mutableStateOf(true) }
+    var engineEnabled by remember(settings.engineEnabled) { mutableStateOf(settings.engineEnabled) }
     var liveEval by remember { mutableStateOf<PositionEval?>(null) }
     var searchMs by remember { mutableLongStateOf(0L) }
     var showFenEditor by remember { mutableStateOf(false) }
     var openingName by remember { mutableStateOf<String?>(null) }
     var book by remember { mutableStateOf(OpeningBook.EMPTY) }
+    var annotateMode by remember { mutableStateOf(false) }
+    var circleMode by remember { mutableStateOf(false) }
+    var annotateFrom by remember { mutableStateOf<Int?>(null) }
+    var userArrows by remember { mutableStateOf(listOf<Pair<Move, Color>>()) }
+    var userCircles by remember { mutableStateOf(listOf<Pair<Int, Color>>()) }
+    var arrowPaletteIdx by remember { mutableIntStateOf(0) }
+    val arrowPalette = listOf(NfColors.ElectricPurple, NfColors.Emerald, NfColors.Amber, NfColors.Crimson)
 
     val currentPos = positions[cursor]
     val fen = currentPos.fen()
@@ -147,15 +156,40 @@ fun AnalysisDashboardScreen(
         )
 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            EvalBarHorizontal(liveEval?.lines?.firstOrNull(), flipped)
+            if (settings.evalBarEnabled) {
+                EvalBarHorizontal(liveEval?.lines?.firstOrNull(), flipped)
+            }
 
             InteractiveBoard(
                 position = currentPos,
                 flipped = flipped,
                 last = if (cursor > 0) moves[cursor - 1] else null,
                 arrows = bestArrows,
+                annotationArrows = userArrows,
+                annotationCircles = userCircles,
                 theme = BoardThemes.boardById(settings.boardThemeId, settings.colorblindBoard),
                 pieceSet = BoardThemes.pieceSetById(settings.pieceSetId),
+                enabled = !annotateMode && !circleMode,
+                marks = annotateFrom?.let { mapOf(it to arrowPalette[arrowPaletteIdx].copy(alpha = 0.45f)) } ?: emptyMap(),
+                allowPreMove = annotateMode || circleMode,
+                preMoveIsWhite = true,
+                onSetPreMove = { spec ->
+                    if (spec != null) {
+                        val col = arrowPalette[arrowPaletteIdx]
+                        if (circleMode) {
+                            val sqIdx = spec.to
+                            val ex = userCircles.indexOfFirst { it.first == sqIdx }
+                            userCircles = if (ex >= 0) userCircles.toMutableList().apply { removeAt(ex) } else userCircles + (sqIdx to col)
+                        } else {
+                            val arrowMove = Move(spec.from, spec.to)
+                            val existingIdx = userArrows.indexOfFirst { it.first.from == spec.from && it.first.to == spec.to }
+                            userArrows =
+                                if (existingIdx >= 0) userArrows.toMutableList().apply { removeAt(existingIdx) }
+                                else userArrows + (arrowMove to col)
+                        }
+                    }
+                    annotateFrom = null
+                },
                 showCoordinates = settings.showCoordinates,
                 highlightLast = settings.highlightLastMove,
                 animationSpeed = settings.animationSpeed,
@@ -165,6 +199,8 @@ fun AnalysisDashboardScreen(
                 legalHintsEnabled = settings.showLegalHints,
                 autoQueen = settings.autoQueen,
                 onMove = { m ->
+                    userArrows = emptyList()
+                    userCircles = emptyList()
                     soundPlayer.play(soundPlayer.eventFor(currentPos, m), settings)
                     if (cursor < positions.lastIndex && !variationActive) {
                         mainLineBackup = positions to moves
@@ -177,6 +213,20 @@ fun AnalysisDashboardScreen(
                     cursor = trimmedPos.lastIndex
                 },
             )
+
+            // User Annotation Arrow & Circle Controls
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                NightfallPill(if (annotateMode) "Arrow ON" else "Draw Arrows", annotateMode, { annotateMode = !annotateMode; if (annotateMode) circleMode = false })
+                NightfallPill(if (circleMode) "Circle ON" else "Circle Sq", circleMode, { circleMode = !circleMode; if (circleMode) annotateMode = false })
+                if (annotateMode || circleMode) {
+                    listOf("Violet", "Green", "Amber", "Red").forEachIndexed { idx, lbl ->
+                        NightfallPill(lbl, arrowPaletteIdx == idx, { arrowPaletteIdx = idx })
+                    }
+                }
+                if (userArrows.isNotEmpty() || userCircles.isNotEmpty()) {
+                    NightfallPill("Clear (${userArrows.size + userCircles.size})", false, { userArrows = emptyList(); userCircles = emptyList() })
+                }
+            }
 
             // Move Annotation Strip + Return to Mainline
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -238,7 +288,24 @@ fun AnalysisDashboardScreen(
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val repoScope = rememberCoroutineScope()
                 NightfallSecondaryButton("FEN Editor", { showFenEditor = true }, Modifier.weight(1f))
+                NightfallSecondaryButton(
+                    "Save Repertoire",
+                    {
+                        if (moves.isNotEmpty()) {
+                            repoScope.launch {
+                                val title = openingName ?: "Analysis Line (${moves.size} ply)"
+                                val ecoCode = openingName?.substringBefore("·")?.trim().orEmpty()
+                                val ok = repo.saveRepertoireLine(title, !flipped, ecoCode, moves.map { it.uci }, startFen)
+                                onNotify(if (ok) "Saved to Opening Repertoire" else "Could not validate line")
+                            }
+                        } else {
+                            onNotify("Play moves on board before saving line")
+                        }
+                    },
+                    Modifier.weight(1f),
+                )
                 NightfallSecondaryButton(
                     "Copy PGN",
                     {
@@ -312,8 +379,10 @@ fun GameReviewScreen(
     onBack: () -> Unit,
 ) {
     var entity by remember(gameId) { mutableStateOf<GameEntity?>(null) }
+    var cachedAnalysis by remember(gameId) { mutableStateOf<com.nightfall.chess.data.local.db.GameAnalysisEntity?>(null) }
     var review by remember(gameId) { mutableStateOf<Review?>(null) }
     var analysing by remember { mutableStateOf(false) }
+    var cancelRequested by remember { mutableStateOf(false) }
     var progressDone by remember { mutableIntStateOf(0) }
     var progressTotal by remember { mutableIntStateOf(1) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -342,6 +411,7 @@ fun GameReviewScreen(
             return
         }
         analysing = true
+        cancelRequested = false
         errorMsg = null
         val game = Pgn.parse(gEntity.pgn)
         val positions = game.positions()
@@ -349,14 +419,20 @@ fun GameReviewScreen(
         progressDone = 0
         val evals = ArrayList<PositionEval>(positions.size)
         for (pos in positions) {
+            if (cancelRequested) {
+                stockfish.stopCurrent()
+                analysing = false
+                errorMsg = "Analysis cancelled by user."
+                return
+            }
             if (pos.isCheckmate() || pos.isStalemate()) {
                 evals.add(PositionEval(emptyList(), 0))
             } else {
                 evals.add(
                     stockfish.analyseOnce(
                         fen = pos.fen(),
-                        depth = settings.stockfishDepth.coerceAtMost(14),
-                        lines = 2,
+                        depth = settings.reviewAnalysisDepth.coerceIn(8, 18),
+                        lines = settings.multiPvLines.coerceIn(1, 5),
                         threads = settings.stockfishThreads,
                         hashMb = settings.stockfishHashMb,
                         movetimeMs = settings.stockfishTimeMs,
@@ -365,7 +441,13 @@ fun GameReviewScreen(
             }
             progressDone++
         }
-        review = repo.saveGameReview(gEntity.id, evals, settings.stockfishDepth)
+        if (cancelRequested) {
+            analysing = false
+            errorMsg = "Analysis cancelled by user."
+            return
+        }
+        review = repo.saveGameReview(gEntity.id, evals, settings.reviewAnalysisDepth.coerceIn(8, 18))
+        cachedAnalysis = repo.getCachedGameAnalysis(gEntity.id)
         analysing = false
     }
 
@@ -379,6 +461,7 @@ fun GameReviewScreen(
                     BoardOrientation.BLACK -> true
                     BoardOrientation.AUTO -> !loaded.playerIsWhite
                 }
+            cachedAnalysis = repo.getCachedGameAnalysis(loaded.id)
             val existing = repo.loadReview(loaded)
             if (existing != null) review = existing else runAnalysis(loaded)
         }
@@ -409,6 +492,16 @@ fun GameReviewScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text("Position $progressDone / $progressTotal", style = nfBody(13, color = NfColors.Lavender))
+                Spacer(Modifier.height(16.dp))
+                NightfallSecondaryButton(
+                    text = "Cancel Analysis",
+                    onClick = {
+                        cancelRequested = true
+                        stockfish.stopCurrent()
+                        onBack()
+                    },
+                    modifier = Modifier.width(160.dp),
+                )
             }
             return@Column
         }
@@ -450,9 +543,18 @@ fun GameReviewScreen(
                 item {
                     NightfallCard(highlighted = true) {
                         Text(Explain.summary(curReview, curEntity.playerIsWhite), style = nfDisplay(15))
-                        curReview.opening?.let {
+                        if (settings.showOpeningInfo) {
+                            curReview.opening?.let {
+                                Spacer(Modifier.height(4.dp))
+                                Text("${curReview.eco ?: ""} · $it", style = nfBody(12, color = NfColors.ElectricPurple))
+                            }
+                        }
+                        cachedAnalysis?.let { ca ->
                             Spacer(Modifier.height(4.dp))
-                            Text("${curReview.eco ?: ""} · $it", style = nfBody(12, color = NfColors.ElectricPurple))
+                            Text(
+                                "Cached Review · ${ca.engineVersion} (Depth ${ca.depth})",
+                                style = nfBody(11, color = NfColors.Lavender),
+                            )
                         }
                         Spacer(Modifier.height(8.dp))
                         val reviewClipboard = LocalClipboardManager.current
@@ -464,29 +566,33 @@ fun GameReviewScreen(
                         )
                     }
                 }
-                item {
-                    EvalGraph(
-                        evals = curReview.evals,
-                        keyMarks = marks,
-                        selectedPly = null,
-                        onSelectPly = { idx ->
-                            ply = (idx - 1).coerceIn(0, curReview.moves.lastIndex)
-                            tab = 1
-                        },
-                    )
+                if (settings.showEvalGraph) {
+                    item {
+                        EvalGraph(
+                            evals = curReview.evals,
+                            keyMarks = marks,
+                            selectedPly = null,
+                            onSelectPly = { idx ->
+                                ply = (idx - 1).coerceIn(0, curReview.moves.lastIndex)
+                                tab = 1
+                            },
+                        )
+                    }
                 }
-                item {
-                    NightfallCard {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column {
-                                Text(curReview.game.white, style = nfDisplay(14))
-                                Text("${String.format("%.1f", curReview.accuracyWhite)}% Accuracy", style = nfDisplay(19))
-                                Text("Est. Perf ${curReview.rating(true)}", style = nfBody(12, color = NfColors.Lavender))
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(curReview.game.black, style = nfDisplay(14))
-                                Text("${String.format("%.1f", curReview.accuracyBlack)}% Accuracy", style = nfDisplay(19))
-                                Text("Est. Perf ${curReview.rating(false)}", style = nfBody(12, color = NfColors.Lavender))
+                if (settings.showAccuracyScore) {
+                    item {
+                        NightfallCard {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text(curReview.game.white, style = nfDisplay(14))
+                                    Text("${String.format("%.1f", curReview.accuracyWhite)}% Accuracy", style = nfDisplay(19))
+                                    Text("Est. Perf ${curReview.rating(true)}", style = nfBody(12, color = NfColors.Lavender))
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(curReview.game.black, style = nfDisplay(14))
+                                    Text("${String.format("%.1f", curReview.accuracyBlack)}% Accuracy", style = nfDisplay(19))
+                                    Text("Est. Perf ${curReview.rating(false)}", style = nfBody(12, color = NfColors.Lavender))
+                                }
                             }
                         }
                     }
@@ -515,30 +621,36 @@ fun GameReviewScreen(
                         }
                     }
                 }
-                item {
-                    NightfallCard {
-                        Text("Move Classifications", style = nfDisplay(15))
-                        Spacer(Modifier.height(8.dp))
-                        for (l in Label.entries) {
-                            val w = curReview.count(true, l)
-                            val b = curReview.count(false, l)
-                            if (w == 0 && b == 0) continue
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        val first = curReview.moves.firstOrNull { it.label == l }?.ply
-                                        if (first != null) {
-                                            ply = first
-                                            tab = 1
+                if (settings.showMoveClassifications) {
+                    item {
+                        NightfallCard {
+                            Text("Move Classifications", style = nfDisplay(15))
+                            Spacer(Modifier.height(8.dp))
+                            for (l in Label.entries) {
+                                if (l == Label.Mistake && !settings.highlightMistakes) continue
+                                if (l == Label.Blunder && !settings.highlightBlunders) continue
+                                if (l == Label.Brilliant && !settings.highlightBrilliants) continue
+                                val w = curReview.count(true, l)
+                                val b = curReview.count(false, l)
+                                if (w == 0 && b == 0) continue
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val first = curReview.moves.firstOrNull { it.label == l }?.ply
+                                            if (first != null) {
+                                                ply = first
+                                                tab = 1
+                                            }
                                         }
-                                    }
-                                    .padding(vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(w.toString(), style = nfDisplay(14, Color(l.color)), modifier = Modifier.width(36.dp))
-                                Text("${l.symbol} ${l.title}", style = nfBody(13, FontWeight.Bold), modifier = Modifier.weight(1f))
-                                Text(b.toString(), style = nfDisplay(14, Color(l.color)))
+                                        .padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(w.toString(), style = nfDisplay(14, Color(l.color)), modifier = Modifier.width(36.dp))
+                                    MoveClassificationBadge(label = l, showText = true, modifier = Modifier.weight(1f))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(b.toString(), style = nfDisplay(14, Color(l.color)))
+                                }
                             }
                         }
                     }
@@ -551,7 +663,7 @@ fun GameReviewScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             for (ph in Phase.entries) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(phases[ph]?.let { "${it.toInt()}%" } ?: "—", style = nfDisplay(15, NfColors.ElectricPurple))
+                                    Text(phases[ph]?.let { "${it.toInt()}%" } ?: "-", style = nfDisplay(15, NfColors.ElectricPurple))
                                     Text(ph.title, style = nfBody(11, color = NfColors.TextSecondary))
                                 }
                             }
@@ -568,19 +680,51 @@ fun GameReviewScreen(
             val spent = remember(curReview) { curReview.game.spent() }
             val mr = curReview.moves.getOrNull(ply)
             val bestMove = mr?.bestUci?.let { runCatching { Move.fromUci(it) }.getOrNull() }?.takeIf { positions[ply].legalMoves().contains(it) }
+            val pvContinuationMoves = remember(curReview, ply) {
+                val out = ArrayList<Move>()
+                var p = positions[ply]
+                for (uci in mr?.bestPv.orEmpty().take(6)) {
+                    val m = runCatching { Move.fromUci(uci) }.getOrNull() ?: break
+                    if (!p.legalMoves().contains(m)) break
+                    out.add(m)
+                    p = p.play(m)
+                }
+                out
+            }
+            var pvStep by remember(ply) { mutableIntStateOf(0) }
+            val showingPv = pvStep > 0 && pvContinuationMoves.isNotEmpty()
+            val pvPositions = remember(positions, ply, pvContinuationMoves) {
+                val list = ArrayList<Position>(pvContinuationMoves.size + 1)
+                var p = positions[ply]
+                list.add(p)
+                for (m in pvContinuationMoves) {
+                    p = p.play(m)
+                    list.add(p)
+                }
+                list
+            }
             val showingBest = showBest && mr != null && bestMove != null && mr.label != Label.Best
             val boardPos =
                 when {
                     mr == null -> positions[0]
+                    showingPv -> pvPositions[pvStep.coerceIn(0, pvPositions.lastIndex)]
                     retryMode -> positions[ply]
                     showingBest -> positions[ply].play(bestMove!!)
                     else -> positions[ply + 1]
                 }
-            val boardMove = if (retryMode) null else if (showingBest) bestMove else curReview.game.moves.getOrNull(ply)
-            val arrowMoves = if (!retryMode && !showingBest && settings.showEngineArrows && bestMove != null && mr?.label != Label.Best) listOf(bestMove) else emptyList()
+            val boardMove =
+                when {
+                    showingPv -> pvContinuationMoves.getOrNull(pvStep - 1)
+                    retryMode -> null
+                    showingBest -> bestMove
+                    else -> curReview.game.moves.getOrNull(ply)
+                }
+            val arrowMoves = if (!showingPv && !retryMode && !showingBest && settings.showEngineArrows && bestMove != null && mr?.label != Label.Best) listOf(bestMove) else emptyList()
 
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EvalBarHorizontal(mr?.evalAfter, flipped)
+                if (settings.evalBarEnabled) {
+                    EvalBarHorizontal(mr?.evalAfter, flipped)
+                }
 
                 InteractiveBoard(
                     position = boardPos,
@@ -592,10 +736,10 @@ fun GameReviewScreen(
                     enabled = retryMode,
                     showCoordinates = settings.showCoordinates,
                     highlightLast = settings.highlightLastMove,
-                    animationSpeed = settings.animationSpeed,
-                    reducedMotion = settings.reduceMotion,
-                    label = if (retryMode) null else if (showingBest) Label.Best else mr?.label,
-                    showLabels = settings.showBoardLabels,
+                    animationSpeed = if (settings.reviewAnimationEnabled) settings.animationSpeed else 0,
+                    reducedMotion = settings.reduceMotion || !settings.reviewAnimationEnabled,
+                    label = if (retryMode || !settings.showMoveClassifications) null else if (showingBest) Label.Best else mr?.label,
+                    showLabels = settings.showBoardLabels && settings.showMoveClassifications,
                     onMove = { candidate ->
                         if (retryMode && bestMove != null) {
                             if (candidate == bestMove) {
@@ -603,29 +747,41 @@ fun GameReviewScreen(
                                 retryMode = false
                                 showBest = true
                             } else {
-                                retryFeedback = "Not quite — try finding ${if (positions[ply].white) "White" else "Black"}'s strongest move."
+                                retryFeedback = "Not quite: try finding ${if (positions[ply].white) "White" else "Black"}'s strongest move."
                             }
                         }
                     },
                 )
 
                 if (mr != null) {
+                    var selectedCoachId by remember(settings.selectedCoachId) { mutableStateOf(settings.selectedCoachId) }
                     val words = Explain.move(curReview, ply, mr.white == curEntity.playerIsWhite, spent.getOrNull(ply))
+                    val coachNotes = remember(curReview, ply, selectedCoachId) {
+                        Explain.coachAdviceForPersona(curReview, ply, selectedCoachId)
+                    }
                     NightfallCard(highlighted = true) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(mr.label.color)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(mr.label.symbol, style = nfDisplay(13, Color.White))
-                            }
+                            MoveClassificationBadge(label = mr.label, showText = false)
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(words.headline, style = nfDisplay(15))
                                 Text(retryFeedback ?: words.line, style = nfBody(12, color = NfColors.TextSecondary))
+                            }
+                        }
+                        if (!retryMode && settings.coachEnabled && coachNotes.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                for (cp in CoachPersonaCatalog.all) {
+                                    NightfallPill("${cp.glyph} ${cp.name}", selectedCoachId == cp.id, { selectedCoachId = cp.id })
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            for (note in coachNotes) {
+                                Text("• $note", style = nfBody(11, color = NfColors.Lavender))
                             }
                         }
                         if (bestMove != null && mr.label != Label.Best) {
@@ -633,18 +789,36 @@ fun GameReviewScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 NightfallSecondaryButton(
                                     text = if (showBest) "Played (${mr.san})" else "Best (${mr.bestSan ?: bestMove.uci})",
-                                    onClick = { retryMode = false; retryFeedback = null; showBest = !showBest },
+                                    onClick = { pvStep = 0; retryMode = false; retryFeedback = null; showBest = !showBest },
                                     modifier = Modifier.weight(1f),
                                 )
                                 NightfallSecondaryButton(
                                     text = if (retryMode) "Cancel Retry" else "Retry Move",
                                     onClick = {
+                                        pvStep = 0
                                         showBest = false
                                         retryMode = !retryMode
                                         retryFeedback = if (retryMode) "Find the engine's best move on the board." else null
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
+                            }
+                        }
+                        if (pvContinuationMoves.isNotEmpty() && !retryMode) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (showingPv) "Best Follow-up $pvStep/${pvContinuationMoves.size}" else "Show Follow-up (${pvContinuationMoves.size} ply)",
+                                    style = nfBody(11, FontWeight.Bold, NfColors.Cyan),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                NightfallPill("◀", false, { if (pvStep > 0) pvStep-- })
+                                NightfallPill("▶", showingPv, {
+                                    if (pvStep < pvContinuationMoves.size) pvStep++ else pvStep = 0
+                                })
+                                if (showingPv) {
+                                    NightfallPill("Reset", false, { pvStep = 0 })
+                                }
                             }
                         }
                     }

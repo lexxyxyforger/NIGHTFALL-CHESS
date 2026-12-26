@@ -111,6 +111,37 @@ class StockfishProcess private constructor(
         return parseBestMove(readUntil("bestmove"))
     }
 
+    fun bestMoveCandidates(
+        fen: String,
+        skill: Int,
+        elo: Int?,
+        movetimeMs: Int,
+        multiPv: Int = 3,
+    ): List<EngineLine> {
+        val whiteToMove = fen.split(' ').getOrNull(1) != "b"
+        val pvCount = multiPv.coerceIn(1, 5)
+        setMultiPv(pvCount)
+        send("setoption name Skill Level value ${skill.coerceIn(0, 20)}")
+        if (elo != null) {
+            send("setoption name UCI_LimitStrength value true")
+            send("setoption name UCI_Elo value ${elo.coerceIn(1320, 3190)}")
+        } else {
+            send("setoption name UCI_LimitStrength value false")
+        }
+        val found = arrayOfNulls<EngineLine>(pvCount)
+        send("position fen $fen")
+        send("go movetime ${movetimeMs.coerceIn(50, 10000)}")
+        val bm =
+            parseBestMove(
+                readUntil("bestmove") { line ->
+                    val parsed = parseInfoLine(line, whiteToMove, pvCount) ?: return@readUntil
+                    found[parsed.first] = parsed.second
+                },
+            )
+        val lines = found.filterNotNull()
+        return if (lines.isNotEmpty()) lines else listOfNotNull(bm?.let { EngineLine(it) })
+    }
+
     override fun close() {
         runCatching { send("quit") }
         runCatching { process.waitFor() }
@@ -184,6 +215,24 @@ class StockfishEngineManager(private val context: Context) {
 
     fun isAvailable(): Boolean = StockfishProcess.isBinaryAvailable(context)
 
+    fun isReady(
+        threads: Int,
+        hashMb: Int,
+    ): Boolean = engine != null && startedThreads == threads && startedHashMb == hashMb
+
+    suspend fun pingDiagnostics(threads: Int = 2, hashMb: Int = 64): Result<Long> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                mutex.withLock {
+                    val start = System.currentTimeMillis()
+                    withRecoveredEngine(threads, hashMb) { sf ->
+                        sf.newGame()
+                    }
+                    (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                }
+            }
+        }
+
     private suspend fun ensureStarted(threads: Int, hashMb: Int): StockfishProcess {
         val safeThreads = threads.coerceIn(1, 8)
         val safeHashMb = hashMb.coerceIn(16, 512)
@@ -197,6 +246,24 @@ class StockfishEngineManager(private val context: Context) {
         }
     }
 
+    private suspend fun <T> withRecoveredEngine(
+        threads: Int,
+        hashMb: Int,
+        block: (StockfishProcess) -> T,
+    ): T {
+        return try {
+            val sf = ensureStarted(threads, hashMb)
+            block(sf)
+        } catch (_: Throwable) {
+            runCatching { engine?.close() }
+            engine = null
+            startedThreads = -1
+            startedHashMb = -1
+            val fresh = ensureStarted(threads, hashMb)
+            block(fresh)
+        }
+    }
+
     fun streamAnalysis(
         fen: String,
         depth: Int = 15,
@@ -207,11 +274,13 @@ class StockfishEngineManager(private val context: Context) {
     ): Flow<PositionEval> =
         flow {
             mutex.withLock {
-                val sf = ensureStarted(threads, hashMb)
                 var lastEmit = PositionEval(emptyList(), 0)
                 val finalEval =
-                    sf.analyse(fen, depth, lines, movetimeMs) { partial ->
-                        lastEmit = partial
+                    withRecoveredEngine(threads, hashMb) { sf ->
+                        lastEmit = PositionEval(emptyList(), 0)
+                        sf.analyse(fen, depth, lines, movetimeMs) { partial ->
+                            lastEmit = partial
+                        }
                     }
                 if (lastEmit.lines.isNotEmpty()) emit(lastEmit)
                 emit(finalEval)
@@ -228,8 +297,9 @@ class StockfishEngineManager(private val context: Context) {
     ): PositionEval =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val sf = ensureStarted(threads, hashMb)
-                sf.analyse(fen, depth, lines, movetimeMs)
+                withRecoveredEngine(threads, hashMb) { sf ->
+                    sf.analyse(fen, depth, lines, movetimeMs)
+                }
             }
         }
 
@@ -243,8 +313,26 @@ class StockfishEngineManager(private val context: Context) {
     ): String? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val sf = ensureStarted(threads, hashMb)
-                sf.bestMove(fen, skill, elo, movetimeMs)
+                withRecoveredEngine(threads, hashMb) { sf ->
+                    sf.bestMove(fen, skill, elo, movetimeMs)
+                }
+            }
+        }
+
+    suspend fun botMoveCandidates(
+        fen: String,
+        skill: Int,
+        elo: Int?,
+        movetimeMs: Int,
+        multiPv: Int = 3,
+        threads: Int = StockfishProcess.defaultThreads(),
+        hashMb: Int = 64,
+    ): List<EngineLine> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                withRecoveredEngine(threads, hashMb) { sf ->
+                    sf.bestMoveCandidates(fen, skill, elo, movetimeMs, multiPv)
+                }
             }
         }
 

@@ -12,8 +12,8 @@ android {
         applicationId = "com.nightfall.chess"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.0.0"
+        versionCode = 6
+        versionName = "4.0.0"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -111,6 +111,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
 }

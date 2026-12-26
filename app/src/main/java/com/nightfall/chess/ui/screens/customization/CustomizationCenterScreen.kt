@@ -78,6 +78,7 @@ import com.nightfall.chess.ui.board.ChessBoard
 import com.nightfall.chess.ui.theme.AvatarChip
 import com.nightfall.chess.ui.theme.AvatarPortraitCanvas
 import com.nightfall.chess.ui.theme.BannerArtworkCanvas
+import com.nightfall.chess.ui.theme.BoardThemeCard
 import com.nightfall.chess.ui.theme.BoardThemes
 import com.nightfall.chess.ui.theme.NfColors
 import com.nightfall.chess.ui.theme.NightfallCard
@@ -85,6 +86,7 @@ import com.nightfall.chess.ui.theme.NightfallPill
 import com.nightfall.chess.ui.theme.NightfallPrimaryButton
 import com.nightfall.chess.ui.theme.NightfallSecondaryButton
 import com.nightfall.chess.ui.theme.NightfallTopBar
+import com.nightfall.chess.ui.theme.PieceSetCard
 import com.nightfall.chess.ui.theme.nfBody
 import com.nightfall.chess.ui.theme.nfDisplay
 import com.nightfall.chess.ui.theme.nightfallBackground
@@ -606,25 +608,11 @@ fun CustomizationCenterScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(BoardThemes.boards, key = { it.id }) { t ->
                                 val selected = t.id == settings.boardThemeId && !settings.colorblindBoard
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(
-                                        Modifier
-                                            .size(54.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .border(if (selected) 2.5.dp else 1.dp, if (selected) NfColors.ElectricPurple else NfColors.Border, RoundedCornerShape(10.dp))
-                                            .clickable { onUpdateSettings { it.copy(boardThemeId = t.id, colorblindBoard = false) } },
-                                    ) {
-                                        Canvas(Modifier.fillMaxSize()) {
-                                            val h = size.width / 2f
-                                            drawRect(t.light, Offset.Zero, Size(h, h))
-                                            drawRect(t.dark, Offset(h, 0f), Size(h, h))
-                                            drawRect(t.dark, Offset(0f, h), Size(h, h))
-                                            drawRect(t.light, Offset(h, h), Size(h, h))
-                                        }
-                                    }
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(t.name.take(11), style = nfBody(10, color = NfColors.TextSecondary))
-                                }
+                                BoardThemeCard(
+                                    theme = t,
+                                    selected = selected,
+                                    onClick = { onUpdateSettings { it.copy(boardThemeId = t.id, colorblindBoard = false) } },
+                                )
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -653,18 +641,11 @@ fun CustomizationCenterScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(BoardThemes.pieces, key = { it.id }) { ps ->
                                 val selected = ps.id == settings.pieceSetId && settings.animePieceThemeId == "none"
-                                Column(
-                                    Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) NfColors.ElectricPurple.copy(alpha = 0.2f) else NfColors.SurfaceHigh)
-                                        .border(1.dp, if (selected) NfColors.ElectricPurple else NfColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable { onUpdateSettings { it.copy(pieceSetId = ps.id, animePieceThemeId = "none") } }
-                                        .padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Image(painterResource(ps.white[1]), null, Modifier.size(36.dp))
-                                    Text(ps.name, style = nfBody(11, FontWeight.Bold))
-                                }
+                                PieceSetCard(
+                                    pieceSet = ps,
+                                    selected = selected,
+                                    onClick = { onUpdateSettings { it.copy(pieceSetId = ps.id, animePieceThemeId = "none") } },
+                                )
                             }
                         }
                         Spacer(Modifier.height(12.dp))

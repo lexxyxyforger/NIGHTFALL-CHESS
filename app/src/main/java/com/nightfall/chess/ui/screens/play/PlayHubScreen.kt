@@ -48,8 +48,10 @@ import com.nightfall.chess.core.chess.Position
 import com.nightfall.chess.core.chess.VariantRules
 import com.nightfall.chess.core.rating.TimeCategory
 import com.nightfall.chess.core.rating.TimeControlPreset
+import com.nightfall.chess.core.settings.SettingsCodec
 import com.nightfall.chess.data.local.db.GameEntity
 import com.nightfall.chess.data.local.db.ProfileEntity
+import com.nightfall.chess.data.local.prefs.DefaultGameModePref
 import com.nightfall.chess.data.local.prefs.UserSettings
 import com.nightfall.chess.engine.AnimeBotPack
 import com.nightfall.chess.engine.BotCatalog
@@ -84,17 +86,25 @@ fun PlayHubScreen(
     onOpenCustomize: () -> Unit,
 ) {
     val context = LocalContext.current
-    var modeTab by remember { mutableIntStateOf(0) } // 0 AI Bot, 1 2P Local, 2 Variants & Odds, 3 Practice / Custom Position
+    var modeTab by remember(settings.defaultGameMode) {
+        mutableIntStateOf(
+            when (settings.defaultGameMode) {
+                DefaultGameModePref.LOCAL_2P -> 1
+                DefaultGameModePref.CUSTOM -> 3
+                else -> 0
+            },
+        )
+    }
     var selectedPreset by remember(settings.defaultTimePresetId) {
         mutableStateOf(TimeControlPreset.presets.firstOrNull { it.id == settings.defaultTimePresetId } ?: TimeControlPreset.presets[7])
     }
     var useCustomTime by remember { mutableStateOf(false) }
-    var customMinutes by remember { mutableFloatStateOf(10f) }
-    var customIncrement by remember { mutableFloatStateOf(3f) }
-    var customDelay by remember { mutableFloatStateOf(0f) }
+    var customMinutes by remember(settings.customBaseMinutes) { mutableFloatStateOf(settings.customBaseMinutes.toFloat()) }
+    var customIncrement by remember(settings.customIncrementSec) { mutableFloatStateOf(settings.customIncrementSec.toFloat()) }
+    var customDelay by remember(settings.customDelaySec) { mutableFloatStateOf(settings.customDelaySec.toFloat()) }
 
     var botCategory by remember { mutableStateOf(BotCategory.ANIME_STARLIGHT) }
-    var selectedBot by remember { mutableStateOf(AnimeBotPack.featured.first()) }
+    var selectedBot by remember(settings.defaultBotId) { mutableStateOf(BotCatalog.botById(settings.defaultBotId)) }
     var botMode by remember { mutableStateOf("CATALOG") } // CATALOG, MIRROR, CUSTOM
     var bandFilter by remember { mutableStateOf("All") }
     var customDialElo by remember { mutableFloatStateOf(1400f) }

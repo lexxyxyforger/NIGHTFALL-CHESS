@@ -6,9 +6,10 @@ local.properties
 *.iml
 .idea/
 
-# Generated packages
+# Generated packages and external archives
 *.apk
 *.aab
+*.zip
 
 # Android native build
 .cxx/

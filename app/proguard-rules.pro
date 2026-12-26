@@ -1,3 +1,5 @@
 -keep class com.nightfall.chess.core.** { *; }
 -keep class com.nightfall.chess.data.local.db.** { *; }
+-keep class com.nightfall.chess.data.update.** { *; }
+-keep class com.nightfall.chess.work.** { *; }
 -dontwarn java.lang.invoke.StringConcatFactory

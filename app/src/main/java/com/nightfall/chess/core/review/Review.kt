@@ -98,6 +98,7 @@ data class MoveReview(
     val accuracy: Double,
     val sacrificed: Int,
     val opening: String? = null,
+    val bestPv: List<String> = emptyList(),
 )
 
 data class Review(
@@ -224,6 +225,61 @@ class OpeningBook(
     }
 }
 
+object BrilliantEvaluator {
+    fun hasForcedMate(eval: PositionEval, forWhite: Boolean, maxMate: Int = 6): Boolean {
+        val m = eval.lines.firstOrNull()?.mate ?: return false
+        return if (forWhite) m in 1..maxMate else m in -maxMate..-1
+    }
+
+    /**
+     * Multi-factor Brilliant move evaluation:
+     * 1. Book moves and trivial recaptures/promotions are excluded.
+     * 2. Genuine material sacrifice (net hung value OR piece landing into negative-SEE recapture).
+     * 3. Tactical justification (sound post-eval win >= 0.48 or forced checkmate <= 6 moves).
+     * 4. Difficulty / crushing guard (not already +8 crushing wb >= 0.94, and uniquely strong).
+     * 5. Search depth / evaluation stability guard when depth metadata is present.
+     */
+    fun isBrilliant(
+        before: Position,
+        after: Position,
+        m: Move,
+        bestUci: String?,
+        took: Int,
+        hangAfter: Int,
+        hangBefore: Int,
+        hangPrev: Int,
+        evalBefore: PositionEval,
+        evalAfter: PositionEval,
+        winBefore: Double,
+        winAfter: Double,
+        secondWin: Double?,
+        inBook: Boolean,
+    ): Boolean {
+        if (inBook || after.isCheckmate()) return false
+        if (m.promo != Piece.NONE && hangAfter < 3) return false
+        if (evalBefore.depth > 0 && evalAfter.depth > 0 && evalBefore.depth < 8) return false
+
+        val me = before.white
+        val netHungSacrifice = hangAfter > took && hangAfter >= 2 && (hangAfter > hangBefore || hangAfter > hangPrev)
+        val movedPiece = abs(before[m.from])
+        val tacticalPlunge =
+            movedPiece >= Piece.BISHOP &&
+                Piece.value(movedPiece) > took + 1 &&
+                after.attackers(m.to, !me).isNotEmpty() &&
+                after.see(m.to) < 0
+        if (!netHungSacrifice && !tacticalPlunge) return false
+
+        val loss = (winBefore - winAfter).coerceAtLeast(0.0)
+        if (loss > 0.08) return false
+        val justified = winAfter >= 0.48 || hasForcedMate(evalAfter, me)
+        if (!justified) return false
+
+        if (winBefore >= 0.94) return false
+        val clearUniqueness = secondWin == null || (winBefore - secondWin) >= 0.025 || m.uci == bestUci
+        return clearUniqueness
+    }
+}
+
 object Classifier {
     const val K = 0.0035
     const val A = 0.16
@@ -300,7 +356,23 @@ object Classifier {
                     else -> Label.Blunder
                 }
             if (label != Label.Book) {
-                if (loss <= 0.08 && sac && wa >= 0.5 && wb < 0.95) {
+                if (BrilliantEvaluator.isBrilliant(
+                        before = before,
+                        after = after,
+                        m = m,
+                        bestUci = bestUci,
+                        took = took,
+                        hangAfter = hangAfter,
+                        hangBefore = hangBefore,
+                        hangPrev = hangPrev,
+                        evalBefore = evals[i],
+                        evalAfter = evals[i + 1],
+                        winBefore = wb,
+                        winAfter = wa,
+                        secondWin = second,
+                        inBook = bookHit != null,
+                    )
+                ) {
                     label = Label.Brilliant
                 } else if ((label == Label.Good || label == Label.Inaccuracy) &&
                     trickyMove(before, after, m, sac, bestMove, game.moves.getOrNull(i - 1))
@@ -333,6 +405,7 @@ object Classifier {
                     accuracy = moveAccuracy(plainLoss, elo),
                     sacrificed = if (label == Label.Brilliant) hangAfter else 0,
                     opening = bookHit?.second,
+                    bestPv = lines.firstOrNull()?.pv.orEmpty(),
                 ),
             )
         }
